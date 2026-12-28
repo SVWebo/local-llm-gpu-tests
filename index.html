@@ -414,6 +414,8 @@ window.dash = (() => {
 
 <script>
 // Shared helpers and page state.
+// A click can redraw the chart or switch tabs before the mark under the mouse reports "mouse left": hide every tooltip on each click and scroll.
+for (const ev of ['click', 'scroll']) addEventListener(ev, () => document.querySelectorAll('.mt-tip').forEach((t) => { t.hidden = true; }), true);
 window.MT = {
   F: ['gpu', 'engine', 'version', 'model', 'variant', 'quant', 'drafter', 'context'],
   sort: { cfgt: { f: 'five', dir: -1 }, bencht: { f: 'tg_conv', dir: -1 }, failqt: { f: 'fails', dir: -1 }, runst: { f: 'when', dir: -1 } },
