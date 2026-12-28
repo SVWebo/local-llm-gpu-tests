@@ -170,7 +170,9 @@ window.dash = (() => {
 .mt-tctl input[type=date] { padding: 4px 6px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background-color: var(--color-bg); color: var(--color-fg); font: inherit; }
 .mt-zbar { position: absolute; right: 6px; top: 4px; display: flex; gap: 4px; z-index: 2; }
 .mt-zbar button { padding: 2px 9px; }
-.mt-chart svg.mt-pan { cursor: grab; }
+.mt-chart svg.mt-pan { cursor: default; }
+.mt-chart svg.mt-pan.mt-near { cursor: pointer; }
+.mt-chart svg.mt-pan.mt-drag { cursor: grabbing; }
 .mt-cmp table { width: auto; }
 .mt-cmp th { position: static; white-space: normal; max-width: 16em; padding: 6px 8px; vertical-align: bottom; }
 .mt-cmp td.mt-best { font-weight: var(--cds-font-weight-medium); color: var(--color-ok); }
@@ -819,18 +821,33 @@ function timeScatter(el, pts, st, pickKey) {
   const pick = (ev, p) => openCfg(p);
   const fade = (p) => mtPicked.size && !mtPicked.has(p.model) ? 0.12 : 0.85;
   const dots = plot.append('g').selectAll('circle').data(ok).join('circle').attr('r', 5).attr('cy', (p) => y(p.score_pct))
-    .style('fill', (p) => pal.get(p.model)).style('stroke', (p) => p.production ? 'var(--color-fg)' : 'none').style('stroke-width', 1.5).style('opacity', fade).style('cursor', 'pointer')
-    .on('mousemove', show).on('mouseleave', () => { tip.hidden = true; }).on('click', pick);
-  const tri = plot.append('g').selectAll('path').data(low).join('path').attr('d', d3.symbol(d3.symbolTriangle, 70)()).style('fill', 'var(--cds-chart-status-critical)').style('cursor', 'pointer')
-    .on('mousemove', show).on('mouseleave', () => { tip.hidden = true; }).on('click', pick);
+    .style('fill', (p) => pal.get(p.model)).style('stroke', (p) => p.production ? 'var(--color-fg)' : 'none').style('stroke-width', 1.5).style('opacity', fade).style('pointer-events', 'none');
+  const tri = plot.append('g').selectAll('path').data(low).join('path').attr('d', d3.symbol(d3.symbolTriangle, 70)()).style('fill', 'var(--cds-chart-status-critical)').style('pointer-events', 'none');
+  // Hover and click go to the nearest mark within NEAR px of the mouse, so a small dot need not be hit exactly;
+  // a ring shows which run the tooltip is about. Dragging still pans (the zoom suppresses the click after a drag).
+  const NEAR = 16, ring = plot.append('circle').attr('r', 9).style('fill', 'none').style('stroke', 'var(--color-fg)').style('stroke-width', 2).style('pointer-events', 'none').style('display', 'none');
+  let cur = null, xs = x0;
+  const posOf = (p) => [xs(p._t), p.score_pct < LOW ? H - m.b - 6 : y(p.score_pct)];
+  const nearest = (ev) => {
+    const [mx, my] = d3.pointer(ev, svg.node()); let best = null, bd = NEAR * NEAR;
+    for (const p of pts) { if (mtPicked.size && !mtPicked.has(p.model)) continue; const [px, py] = posOf(p); const d = (px - mx) ** 2 + (py - my) ** 2; if (d < bd) { bd = d; best = p; } }
+    return best; };
+  const hover = (ev) => {
+    cur = nearest(ev); svg.classed('mt-near', !!cur);
+    if (!cur) { tip.hidden = true; ring.style('display', 'none'); return; }
+    const [px, py] = posOf(cur); ring.attr('cx', px).attr('cy', py).style('display', null); show(ev, cur); };
+  svg.on('mousemove.near', hover).on('mouseleave.near', () => { cur = null; tip.hidden = true; ring.style('display', 'none'); svg.classed('mt-near', false); })
+    .on('click.near', (ev) => { const p = nearest(ev); if (p) pick(ev, p); });
   function apply() {
-    const x = MT.tz.rescaleX(x0);
+    const x = MT.tz.rescaleX(x0); xs = x; ring.style('display', 'none');
     gx.call(d3.axisBottom(x).ticks(Math.max(3, Math.floor(W / 110)))).call((g) => g.selectAll('line,path').style('stroke', 'var(--cds-chart-axis)'));
     dots.attr('cx', (p) => x(p._t));
     tri.attr('transform', (p) => `translate(${x(p._t)},${H - m.b - 6}) rotate(180)`);
   }
   const zoom = d3.zoom().scaleExtent([1, 400]).extent([[m.l, 0], [W - m.r, H]]).translateExtent([[m.l, 0], [W - m.r, H]])
     .filter((ev) => ev.type === 'wheel' ? (ev.ctrlKey || ev.shiftKey) : !ev.button)
+    .on('start', (ev) => { if (ev.sourceEvent && ev.sourceEvent.type === 'mousedown') svg.classed('mt-drag', true); })
+    .on('end', () => svg.classed('mt-drag', false))
     .on('zoom', (ev) => { MT.tz = ev.transform; apply(); });
   svg.call(zoom).on('dblclick.zoom', null); svg.call(zoom.transform, MT.tz);
   const zb = document.createElement('div'); zb.className = 'mt-zbar';
