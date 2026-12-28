@@ -1,0 +1,1099 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local LLM tests on consumer GPUs</title>
+<meta name="description" content="Quality and speed of local LLMs (Qwen4-35B-A3B, Mistral 5 Nano and others) on home GPUs (RTX 3060 12 GB, Arc A770 16 GB) with Basalt-Ampere, llama.cpp and others, from an agentic tool-calling test suite.">
+<style>
+/* Sizes, fonts and base styles the page expects (its colours for dark and light mode are in the page itself). */
+:root {
+  --font-anthropic-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-anthropic-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --cds-font-size-caption: 13px; --cds-font-size-body: 15px; --cds-font-size-heading: 17px; --cds-font-size-title: 28px;
+  --cds-font-weight-medium: 600;
+  --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 16px; --cds-gap-lg: 24px; --cds-gap-xl: 32px;
+  --cds-pad-xs: 4px; --cds-pad-sm: 8px; --cds-pad-md: 12px; --cds-pad-lg: 18px; --cds-pad-xl: 28px;
+  --cds-radius: 8px; --cds-dur-slow: 400ms; --cds-ease-out: cubic-bezier(.2, .8, .2, 1);
+  --cds-chart-muted: #8a8a93;
+}
+html, body { margin: 0; padding: 0; background: #1b1b1d; }
+body:has(.mt-light) { background: #ffffff; }
+body { font-size: var(--cds-font-size-body); line-height: 1.45; }
+#dash-root a { color: inherit; }
+.dash-select { appearance: none; -webkit-appearance: none; font: inherit; font-size: var(--cds-font-size-caption); padding: 5px 28px 5px 8px;
+  border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); color: var(--color-fg); background-color: var(--color-bg);
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 14px) 55%, calc(100% - 9px) 55%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; cursor: pointer; }
+.dash-skeleton { color: transparent !important; background: var(--color-border-line); border-radius: 4px; min-width: 2em; display: inline-block; }
+
+</style>
+<script src="vendor/d3.v7.9.0.min.js"></script>
+<script>
+// dash-standalone.js: a small stand-in for the dashboard runtime the page was written for, so it runs as a plain static site.
+// Loads the JSON data files, runs the page's calculations (dash.calc) and drawings (dash.draw), and keeps the filter state (dash.params).
+window.dash = (() => {
+  const src = {}, calcs = {}, draws = new Map(), memo = new Map(), onDataFns = [];
+  let P = {}, D0 = {}, started = false;
+  function data(id) {
+    if (id in src) return src[id];
+    const c = calcs[id];
+    if (!c) return { status: 'missing', data: [] };
+    if (memo.has(id)) return memo.get(id);
+    const ins = c.inputs.map(data);
+    if (ins.some((i) => i.status !== 'ok')) return { status: ins.some((i) => i.status === 'error') ? 'error' : 'loading', data: null };
+    let r;
+    try { const v = c.fn(...ins.map((i) => i.data)); r = { status: 'ok', data: v, columns: Array.isArray(v) && v[0] ? Object.keys(v[0]) : [] }; }
+    catch (e) { console.error('calc ' + id, e); r = { status: 'error', data: null, message: String(e) }; }
+    memo.set(id, r); return r;
+  }
+  function runDraw(name) {
+    const fn = draws.get(name); if (!fn) return;
+    document.querySelectorAll(`[data-draw="${name}"]`).forEach((el) => {
+      if (el.closest('[hidden]')) return;
+      try { fn(el); } catch (e) { console.error('draw ' + name, e); }
+    });
+  }
+  function redrawAll() { onDataFns.forEach((f) => { try { f(); } catch (e) { console.error(e); } }); for (const n of draws.keys()) runDraw(n); }
+  function changed() { memo.clear(); redrawAll(); }
+  let rt = 0;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(redrawAll, 150); });
+  return {
+    colors: ['#4e9af1', '#f2a93b', '#e8607a', '#4cc38a', '#a983f0', '#46c6d6', '#d9c84a', '#f07c4f', '#8fb3ff', '#c98a5a', '#7fd1b9'],
+    data, calc(id, o) { calcs[id] = o; },
+    draw(name, fn) { if (typeof fn === 'function') draws.set(name, fn); runDraw(name); },
+    onData(fn) { onDataFns.push(fn); try { fn(); } catch (e) { console.error(e); } },
+    params() { return { ...P }; },
+    setParams(o) { for (const [k, v] of Object.entries(o)) P[k] = v === null || v === undefined ? '' : v; changed(); },
+    resetParams() { P = { ...D0 }; changed(); },
+    setLink(id) { try { history.replaceState(null, '', '#' + id); } catch (e) { /* file:// */ } },
+    refresh() {},
+    _start(urls, defaults) {
+      P = { ...defaults }; D0 = { ...defaults }; started = true;
+      for (const id of Object.keys(urls)) src[id] = { status: 'loading', data: [] };
+      redrawAll();
+      Promise.all(Object.entries(urls).map(([id, u]) => fetch(u).then((r) => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); })
+        .then((j) => { const rows = Array.isArray(j) ? j : j.rows; src[id] = { status: 'ok', data: rows, columns: rows[0] ? Object.keys(rows[0]) : [] }; })
+        .catch((e) => { console.error(e); src[id] = { status: 'error', data: [], message: String(e) }; })))
+        .then(() => { document.querySelectorAll('.dash-skeleton').forEach((el) => el.classList.remove('dash-skeleton')); changed(); });
+      const mo = new MutationObserver(() => redrawAll());
+      document.querySelectorAll('[data-section]').forEach((s) => mo.observe(s, { attributes: true, attributeFilter: ['hidden'] }));
+    },
+  };
+})();
+
+</script>
+</head>
+<body>
+<div id="dash-root">
+<style>
+.mt.mt-dark { --color-bg: #1b1b1d; --color-panel: #242428; --color-border-line: #3a3a40; --color-fg: #ececef; --color-fg-muted: #a4a4ad;
+  --color-ok: #5fbf7f; --color-warn: #e0ad4c; --color-bad: #ee7a6b; --cds-text-secondary: #a4a4ad; --cds-chart-axis: #6c6c75; --cds-chart-grid: #34343a;
+  --cds-chart-reference: #8a8a93; --mt-acc: #46c6d6; --mt-acc-bg: rgba(70,198,214,.14); --mt-acc-ink: #0f2a2e; --cds-chart-status-critical: #ee7a6b; --cds-surface-popover: #2c2c31; --cds-border: #45454c; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.5); color-scheme: dark; }
+.mt.mt-light { --color-bg: #ffffff; --color-panel: #f6f6f4; --color-border-line: #e0dfdb; --color-fg: #1c1c1e; --color-fg-muted: #66656b;
+  --color-ok: #2e8a4c; --color-warn: #a86d0b; --color-bad: #c2412f; --cds-text-secondary: #5e5d63; --cds-chart-axis: #a9a8ad; --cds-chart-grid: #ecebe8;
+  --cds-chart-reference: #8a898e; --mt-acc: #0b7380; --mt-acc-bg: rgba(11,115,128,.09); --mt-acc-ink: #ffffff; --cds-chart-status-critical: #c2412f; --cds-surface-popover: #ffffff; --cds-border: #d8d7d3; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.12); color-scheme: light; }
+#dash-root { --dash-gutter: 0; }
+.mt { font-family: var(--font-anthropic-sans); color: var(--color-fg); background: var(--color-bg); padding: var(--cds-pad-lg); min-height: 100vh; box-sizing: border-box; }
+.mt .dash-select, .mt input[type=search] { background-color: var(--color-bg); color: var(--color-fg); border-color: var(--color-border-line); }
+.mt-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--cds-gap-md); flex-wrap: wrap; }
+.mt h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0 0 var(--cds-gap-xs); }
+.mt h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-sm); }
+.mt .mt-lede { color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-md); max-width: 75em; }
+.mt-filters { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: end; padding: var(--cds-pad-md); background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); margin-bottom: var(--cds-gap-md); position: sticky; top: 0; z-index: 3; }
+.mt-filters label { display: flex; flex-direction: column; gap: 2px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.mt-filters .dash-select, .mt-filters input { min-width: 8.5em; max-width: 16em; }
+.mt-filters input[type=search] { min-width: 14em; padding: 5px 8px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background-color: var(--color-bg); color: var(--color-fg); font: inherit; }
+.mt-btn { padding: 5px 12px; border: 1px solid var(--mt-acc); border-radius: var(--cds-radius); background-color: var(--mt-acc-bg); color: var(--mt-acc); font: inherit; font-weight: var(--cds-font-weight-medium, 500); cursor: pointer; }
+.mt-btn:hover, .mt .mt-runsbtn:hover { background-color: var(--mt-acc); color: var(--mt-acc-ink); }
+.mt-btn.mt-primary, .mt-btn[aria-pressed=true] { background-color: var(--mt-acc); color: var(--mt-acc-ink); }
+.mt-btn:focus-visible, .mt-tab:focus-visible, .mt th button:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+.mt-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: var(--cds-gap-md); border-bottom: 1px solid var(--color-border-line); }
+.mt-tab { padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--color-fg-muted); font: inherit; cursor: pointer; }
+.mt-tab[aria-selected=true] { color: var(--color-fg); border-bottom-color: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+.mt-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(11em, 1fr)); gap: var(--cds-gap-sm); margin-bottom: var(--cds-gap-md); }
+.mt-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+.mt-kpi .mt-num { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; display: block; }
+.mt-kpi .mt-cap { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.mt-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 34em), 1fr)); gap: var(--cds-gap-md); margin-bottom: var(--cds-gap-md); }
+.mt-chart { position: relative; min-height: 340px; }
+.mt-chart svg { display: block; width: 100%; }
+.mt-chart text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); }
+.mt-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: 6px 9px; font-size: var(--cds-font-size-caption); max-width: 26em; z-index: 5; line-height: 1.4; }
+.mt-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: var(--cds-gap-xs); font-size: var(--cds-font-size-caption); }
+.mt-legend button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; color: var(--color-fg); font: inherit; cursor: pointer; padding: 2px; }
+.mt-legend button[aria-pressed=true] { text-decoration: underline; }
+.mt-sw { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.mt-twrap { overflow: auto; max-height: 70vh; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); }
+.mt table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+.mt th { position: sticky; top: 0; background: var(--color-panel); text-align: left; border-bottom: 1px solid var(--color-border-line); padding: 0; white-space: nowrap; z-index: 1; }
+.mt th button { all: unset; display: block; padding: 6px 8px; cursor: pointer; }
+.mt th[aria-sort=ascending] button::after { content: " \25B2"; }
+.mt th[aria-sort=descending] button::after { content: " \25BC"; }
+.mt td { padding: 4px 8px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+.mt td.mt-wrap { white-space: normal; min-width: 18em; max-width: 34em; }
+.mt td.n, .mt th.n { text-align: right; }
+.mt td.mt-lock { position: sticky; z-index: 1; background: var(--color-bg); }
+.mt th.mt-lock { z-index: 3; }
+.mt .mt-lock-last { box-shadow: 1px 0 0 var(--color-border-line), 6px 0 8px -6px rgba(0,0,0,.45); }
+.mt tr.mt-prod td.mt-lock:first-child { box-shadow: inset 3px 0 0 var(--color-ok); }
+.mt tr.mt-prod td:first-child { box-shadow: inset 3px 0 0 var(--color-ok); }
+.mt .mt-badge { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid var(--color-ok); border-radius: 9px; color: var(--color-ok); font-size: 0.8em; line-height: 1.5; }
+.mt .mt-bad { color: var(--color-bad); }
+.mt .mt-ok { color: var(--color-ok); }
+.mt .mt-note { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: var(--cds-gap-xs) 0 0; }
+.mt details { margin-top: var(--cds-gap-lg); }
+.mt tr.mt-open > td { background: var(--color-panel); }
+.mt tr.mt-detail > td { background: var(--color-panel); padding: 0; white-space: normal; }
+.mt .mt-detail-in { position: sticky; left: 0; box-sizing: border-box; padding: var(--cds-pad-sm) var(--cds-pad-md) var(--cds-pad-md) 3em; }
+.mt .mt-detail-scroll { overflow-x: auto; }
+.mt tr.mt-detail th { position: static; padding: 6px 10px; }
+.mt tr.mt-detail td { padding: 4px 10px; }
+
+.mt tr.mt-detail table { width: auto; min-width: 60%; border: 1px solid var(--color-border-line); }
+.mt tr.mt-detail th { position: static; }
+.mt tr.mt-detail td { white-space: nowrap; }
+.mt .mt-runsbtn { all: unset; cursor: pointer; padding: 1px 7px; border: 1px solid var(--mt-acc); border-radius: var(--cds-radius); background-color: var(--mt-acc-bg); color: var(--mt-acc); font-weight: var(--cds-font-weight-medium, 500); }
+.mt .mt-runsbtn:focus-visible { outline: 2px solid var(--color-fg); }
+.mt input.mt-cb { width: 16px; height: 16px; cursor: pointer; accent-color: var(--color-ok); }
+.mt-cmp { margin-bottom: var(--cds-gap-md); }
+.mt-bgroups { margin: var(--cds-gap-xs) 0; }
+.mt-tl { position: relative; }
+.mt-export:not(:empty) { margin-top: var(--cds-gap-md); padding: var(--cds-pad-lg); background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); }
+.mt-export textarea { width: 100%; box-sizing: border-box; height: 22em; font: 12px/1.45 ui-monospace, Consolas, monospace; color: var(--color-fg); background: var(--color-bg); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: 8px; }
+.mt-export .mt-xbar, .mt .mt-detail-in .mt-xbar { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: center; margin: var(--cds-gap-sm) 0; }
+.mt .mt-detail-in > .mt-xbar { margin-top: 0; }
+.mt-bgroups .mt-btn[aria-pressed=true] { font-weight: var(--cds-font-weight-medium); }
+.mt .mt-subhead { font-size: var(--cds-font-size-body); margin: var(--cds-gap-md) 0 var(--cds-gap-xs); }
+.mt-tctl { display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-sm); align-items: end; margin-bottom: var(--cds-gap-xs); }
+.mt-tctl label { display: flex; flex-direction: column; gap: 2px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.mt-tctl input[type=date] { padding: 4px 6px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background-color: var(--color-bg); color: var(--color-fg); font: inherit; }
+.mt-zbar { position: absolute; right: 6px; top: 4px; display: flex; gap: 4px; z-index: 2; }
+.mt-zbar button { padding: 2px 9px; }
+.mt-chart svg.mt-pan { cursor: grab; }
+.mt-cmp table { width: auto; }
+.mt-cmp th { position: static; white-space: normal; max-width: 16em; padding: 6px 8px; vertical-align: bottom; }
+.mt-cmp td.mt-best { font-weight: var(--cds-font-weight-medium); color: var(--color-ok); }
+.mt-cmp thead th { vertical-align: top; }
+.mt .mt-cmp th button.mt-x { all: revert; display: block; margin: 0 0 6px auto; padding: 2px 9px; font: inherit; font-size: 0.9em; font-weight: var(--cds-font-weight-medium, 500); cursor: pointer;
+  border: 1px solid var(--mt-acc); border-radius: var(--cds-radius); background-color: var(--mt-acc-bg); color: var(--mt-acc); }
+.mt .mt-cmp th button.mt-x:hover { background-color: var(--mt-acc); color: var(--mt-acc-ink); }
+.mt .mt-cmp th button.mt-x:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+.mt .mt-count { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-xs); }
+@media print { .mt-filters { position: static; } .mt-twrap { max-height: none !important; overflow: visible; } .mt-tabs { display: none; } }
+</style>
+
+<div class="mt mt-dark" id="mt-page">
+  <div class="mt-head">
+    <h1 id="title">Local LLM tests on consumer GPUs</h1>
+    <div id="theme-switch">
+      <button class="mt-btn" type="button" id="to-light" aria-label="Switch to light mode">☀ Light mode</button>
+      <button class="mt-btn" type="button" id="to-dark" aria-label="Switch to dark mode" hidden>☾ Dark mode</button>
+    </div>
+  </div>
+  <p class="mt-lede" id="lede">Local LLMs tested on home GPUs: an NVIDIA RTX 3060 12 GB (170 W, i5-12400, 126 GiB DDR4, Linux in Docker) and an Intel Arc A770 16 GB (i7-13700K, 64 GB DDR5, Windows 11). Pick a GPU in the filters; tests from <span data-draw="span">—</span>. In the current selection, the best five-set score is <b data-draw="best-five" data-source="best" data-field="five" data-row="0" class="dash-skeleton">—</b> of 145 (<span data-draw="best-five-name" data-source="best" data-field="five_name" data-row="0">—</span>), and the fastest writing is <b data-draw="best-tps" data-source="best" data-field="tps" data-row="0" class="dash-skeleton">—</b> tok/s (<span data-draw="best-tps-name" data-source="best" data-field="tps_name" data-row="0">—</span>).</p>
+
+  <div class="mt-filters" id="filters" role="search">
+    <label>Search<input type="search" id="f-q" placeholder="model, setting, failed question…" aria-label="Search runs"></label>
+    <label>GPU<select class="dash-select" data-draw="f-gpu" data-source="runs bench" aria-label="GPU"></select></label>
+    <label>Engine<select class="dash-select" data-draw="f-engine" data-source="runs bench" aria-label="Engine"></select></label>
+    <label>Version<select class="dash-select" data-draw="f-version" data-source="runs bench" aria-label="Engine version"></select></label>
+    <label>Model<select class="dash-select" data-draw="f-model" data-source="runs bench" aria-label="Model"></select></label>
+    <label>Variant<select class="dash-select" data-draw="f-variant" data-source="runs bench" aria-label="Variant"></select></label>
+    <label>Quantization<select class="dash-select" data-draw="f-quant" data-source="runs bench" aria-label="Quantization"></select></label>
+    <label>Drafter<select class="dash-select" data-draw="f-drafter" data-source="runs" aria-label="Drafter"></select></label>
+    <label>Context<select class="dash-select" data-draw="f-context" data-source="runs" aria-label="Context"></select></label>
+    <label>Server<select class="dash-select" id="f-prod" aria-label="Production or test">
+      <option value="">Daily-use and tests</option><option value="prod">Daily-use server only</option><option value="test">Tests only</option></select></label>
+    <button class="mt-btn" id="f-reset" type="button">Clear filters</button>
+  </div>
+
+  <div class="mt-tabs" role="tablist" id="tabs">
+    <button class="mt-tab" role="tab" aria-selected="true" data-tab="overview" id="tab-overview">Overview</button>
+    <button class="mt-tab" role="tab" aria-selected="false" data-tab="configs" id="tab-configs">Compare set-ups</button>
+    <button class="mt-tab" role="tab" aria-selected="false" data-tab="speed" id="tab-speed">Speed benchmarks</button>
+    <button class="mt-tab" role="tab" aria-selected="false" data-tab="failures" id="tab-failures">Failures</button>
+    <button class="mt-tab" role="tab" aria-selected="false" data-tab="runs" id="tab-runs">All runs</button>
+  </div>
+
+  <section id="overview" data-section>
+    <div class="mt-kpis">
+      <div class="mt-card mt-kpi" data-embeddable id="kpi-runs"><span class="mt-num dash-skeleton" data-draw="k-runs" data-source="kpis" data-field="runs" data-row="0">—</span><span class="mt-cap">test runs in the selection</span></div>
+      <div class="mt-card mt-kpi" id="kpi-q"><span class="mt-num dash-skeleton" data-draw="k-q" data-source="kpis" data-field="questions" data-row="0">—</span><span class="mt-cap">questions answered</span></div>
+      <div class="mt-card mt-kpi" id="kpi-cfg"><span class="mt-num dash-skeleton" data-draw="k-cfg" data-source="kpis" data-field="setups" data-row="0">—</span><span class="mt-cap">set-ups (engine × model × settings)</span></div>
+      <div class="mt-card mt-kpi" id="kpi-models"><span class="mt-num dash-skeleton" data-draw="k-models" data-source="kpis" data-field="models" data-row="0">—</span><span class="mt-cap">models and fine-tunes</span></div>
+      <div class="mt-card mt-kpi" id="kpi-pass"><span class="mt-num dash-skeleton" data-draw="k-pass" data-source="kpis" data-field="pass_pct" data-row="0">—</span><span class="mt-cap">of all answers passed every check</span></div>
+      <div class="mt-card mt-kpi" id="kpi-dnr"><span class="mt-num dash-skeleton" data-draw="k-dnr" data-source="kpis" data-field="didnt" data-row="0">—</span><span class="mt-cap">attempts that did not run</span></div>
+    </div>
+    <div class="mt-grid2">
+      <div class="mt-card" data-embeddable id="card-scatter">
+        <h2>Score and speed per model</h2>
+        <label class="mt-note">Measure <select class="dash-select" id="yset" aria-label="Measure per set-up">
+          <option value="five">5 sets (145 questions)</option><option value="write_tps">writing speed (tok/s)</option><option value="six">5 sets + alerts (157)</option><option value="s_41">41 home questions</option><option value="s_alerts">alerts (12)</option><option value="s_aiparts">ai-parts (24)</option><option value="s_gemini40">gemini40 (40)</option><option value="s_followup">followup (5)</option><option value="s_general">general (35)</option><option value="s_quick6">quick check (6)</option></select></label>
+        <div class="mt-chart" data-draw="scatter" data-source="cfg"></div>
+        <p class="mt-note">One row per model and quant: the line runs from its weakest to its best set-up (engine version, drafter, settings), each dot is one set-up (the average of its runs), the ring marks the best. Click a row to list all its set-ups with score and speed; click one of those to open it in Compare set-ups.</p>
+      </div>
+      <div class="mt-card" data-embeddable id="card-timeline">
+        <h2>Scores over time</h2>
+        <div class="mt-tctl">
+          <label>Set<select class="dash-select" id="tset" aria-label="Set shown over time">
+            <option value="41">41 home questions</option><option value="alerts">alerts (12)</option><option value="ai-parts">ai-parts (24)</option><option value="gemini40">gemini40 (40)</option><option value="followup">followup (5)</option><option value="general">general (35)</option><option value="quick6">quick check (6)</option><option value="adversarial">adversarial (3)</option></select></label>
+          <label>From<input type="date" id="tfrom" min="2026-12-01" max="2030-12-31" aria-label="From date"></label>
+          <label>To<input type="date" id="tto" min="2026-12-01" max="2030-12-31" aria-label="To date"></label>
+          <button class="mt-btn" type="button" data-days="3">Last 3 days</button>
+          <button class="mt-btn" type="button" data-days="7">Last 7 days</button>
+          <button class="mt-btn" type="button" data-days="0">All dates</button>
+        </div>
+        <div class="mt-chart" data-draw="timeline" data-source="runsf"></div>
+        <p class="mt-note">One row per model and quant: the line runs from its lowest to its highest run score in the chosen set and dates, each dot is one run, the ring marks the best. Click a row for that model's time line (drag to move, Ctrl + mouse wheel or pinch to zoom, + / − on the chart; click a dot there to open its set-up in Compare set-ups).</p>
+      </div>
+    </div>
+    <div class="mt-card" data-embeddable id="card-top">
+      <h2>Top set-ups by five-set score</h2>
+      <div class="mt-chart" data-draw="topbars" data-source="cfg" style="min-height:200px"></div>
+    </div>
+  </section>
+
+  <section id="configs" data-section hidden>
+    <div class="mt-card mt-cmp" id="card-compare">
+      <h2>Side-by-side comparison</h2>
+      <div data-draw="cmp" data-source="cfg runs"></div>
+    </div>
+    <p class="mt-count"><span data-draw="cfg-count">—</span> set-ups. Click a row (or its runs button) to see every run of that set-up; tick Compare to put set-ups side by side above. Click a column heading to sort; click again to reverse. The set-up columns stay in place when you scroll sideways. Set scores are the average passed over that set-up's runs; a green bar at the left and a green "daily use" tag after the model mark a set-up that was used as the daily-use server: the one the agent ran on day to day at that time.</p>
+    <div class="mt-twrap">
+      <table id="cfg-table" data-source="cfg" data-row-key="config">
+        <thead><tr>
+          <th>Compare</th>
+          <th data-field="gpu" data-sort="cfgt"><button type="button">GPU</button></th>
+          <th data-field="model" data-sort="cfgt"><button type="button">Model</button></th>
+          <th data-field="variant" data-sort="cfgt"><button type="button">Variant</button></th>
+          <th data-field="quant" data-sort="cfgt"><button type="button">Quant</button></th>
+          <th data-field="engine" data-sort="cfgt"><button type="button">Engine</button></th>
+          <th data-field="version" data-sort="cfgt"><button type="button">Version</button></th>
+          <th data-field="drafter" data-sort="cfgt"><button type="button">Drafter</button></th>
+          <th data-field="spec" data-sort="cfgt"><button type="button">Spec</button></th>
+          <th data-field="kv" data-sort="cfgt"><button type="button">KV</button></th>
+          <th data-field="budget" data-sort="cfgt" class="n"><button type="button">Think budget</button></th>
+          <th data-field="effort" data-sort="cfgt"><button type="button">Effort</button></th>
+          <th data-field="answer_temp" data-sort="cfgt" class="n"><button type="button">Answer temp</button></th>
+          <th data-field="context" data-sort="cfgt" class="n"><button type="button">Context K</button></th>
+          <th data-field="runs" data-sort="cfgt" class="n"><button type="button">Runs</button></th>
+          <th data-field="s_41" data-sort="cfgt" class="n"><button type="button">41</button></th>
+          <th data-field="s_alerts" data-sort="cfgt" class="n"><button type="button">alerts /12</button></th>
+          <th data-field="s_aiparts" data-sort="cfgt" class="n"><button type="button">ai-parts /24</button></th>
+          <th data-field="s_gemini40" data-sort="cfgt" class="n"><button type="button">gemini40</button></th>
+          <th data-field="s_followup" data-sort="cfgt" class="n"><button type="button">followup /5</button></th>
+          <th data-field="s_general" data-sort="cfgt" class="n"><button type="button">general /35</button></th>
+          <th data-field="five" data-sort="cfgt" class="n"><button type="button">5 sets /145</button></th>
+          <th data-field="six" data-sort="cfgt" class="n"><button type="button">+alerts /157</button></th>
+          <th data-field="s_quick6" data-sort="cfgt" class="n"><button type="button">quick /6</button></th>
+          <th data-field="avg_s" data-sort="cfgt" class="n"><button type="button">s / question</button></th>
+          <th data-field="write_tps" data-sort="cfgt" class="n"><button type="button">write tok/s</button></th>
+          <th data-field="s_per_call" data-sort="cfgt" class="n"><button type="button">s / AI call</button></th>
+          <th data-field="prefill_tps" data-sort="cfgt" class="n"><button type="button">prefill tok/s</button></th>
+          <th data-field="bench_tg" data-sort="cfgt" class="n"><button type="button">bench conv tok/s</button></th>
+          <th data-field="bench_pp" data-sort="cfgt" class="n"><button type="button">bench 16K prompt tok/s</button></th>
+          <th data-field="failed_calls" data-sort="cfgt" class="n"><button type="button">failed calls</button></th>
+          <th data-field="dates" data-sort="cfgt"><button type="button">Dates</button></th>
+        </tr></thead>
+        <tbody data-draw="cfgt"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="speed" data-section hidden>
+    <div class="mt-card" data-embeddable id="card-bench">
+      <h2>Speed benchmarks</h2>
+      <label class="mt-note">Measure <select class="dash-select" id="bmetric" aria-label="Benchmark measure">
+        <option value="tg_conv">writing, conversation (tok/s)</option><option value="tg_struct">writing, structured (tok/s)</option><option value="tg_prose">writing, prose (tok/s)</option><option value="pp16k">prompt reading, 16K (tok/s)</option><option value="pp64k">prompt reading, 64K (tok/s)</option><option value="pp22k">prompt reading, 22K (llama.cpp era, tok/s)</option><option value="acc_conv">draft acceptance, conversation (%)</option></select></label>
+      <div class="mt-chart" data-draw="benchbars" data-source="benchf" style="min-height:240px"></div>
+      <p class="mt-note">One row per model and quant: the line runs from its lowest to its highest result for the chosen measure, each dot is one benchmark run (all engines, versions and drafters), the ring marks the best. Click a row to list all its benchmarks below and show only them in the table; click it again (or "All models") to go back. basalt-bench rows use <code>-p 16384,65536 -t conv,struct,prose</code> at production flags (single cold runs; "--community" rows use the community flags). llama.cpp-era rows are a 22,289-token prompt, second run, and are not directly comparable.</p>
+    </div>
+    <div class="mt-export" data-draw="export" aria-live="polite"></div>
+    <p class="mt-count" style="margin-top:var(--cds-gap-md)"><span data-draw="bench-count">—</span> benchmark rows.</p>
+    <div class="mt-twrap">
+      <table id="bench-table" data-source="benchft" data-row-key="id">
+        <thead><tr>
+          <th>Export</th>
+          <th data-field="when" data-sort="bencht"><button type="button">Date</button></th>
+          <th data-field="method" data-sort="bencht"><button type="button">Method</button></th>
+          <th data-field="gpu" data-sort="bencht"><button type="button">GPU</button></th>
+          <th data-field="engine" data-sort="bencht"><button type="button">Engine</button></th>
+          <th data-field="version" data-sort="bencht"><button type="button">Version</button></th>
+          <th data-field="model" data-sort="bencht"><button type="button">Model</button></th>
+          <th data-field="variant" data-sort="bencht"><button type="button">Variant</button></th>
+          <th data-field="quant" data-sort="bencht"><button type="button">Quant</button></th>
+          <th data-field="drafter" data-sort="bencht"><button type="button">Drafter / notes</button></th>
+          <th data-field="pp16k" data-sort="bencht" class="n"><button type="button">16K prompt</button></th>
+          <th data-field="pp64k" data-sort="bencht" class="n"><button type="button">64K prompt</button></th>
+          <th data-field="pp22k" data-sort="bencht" class="n"><button type="button">22K prompt</button></th>
+          <th data-field="tg_conv" data-sort="bencht" class="n"><button type="button">conv tok/s</button></th>
+          <th data-field="tg_struct" data-sort="bencht" class="n"><button type="button">struct tok/s</button></th>
+          <th data-field="tg_prose" data-sort="bencht" class="n"><button type="button">prose tok/s</button></th>
+          <th data-field="acc_conv" data-sort="bencht" class="n"><button type="button">accept conv %</button></th>
+          <th data-field="acc_struct" data-sort="bencht" class="n"><button type="button">accept struct %</button></th>
+          <th data-field="acc_prose" data-sort="bencht" class="n"><button type="button">accept prose %</button></th>
+        </tr></thead>
+        <tbody data-draw="bencht"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="failures" data-section hidden>
+    <div class="mt-grid2">
+      <div class="mt-card" data-embeddable id="card-failq">
+        <h2>Questions failed most often (by number of failures)</h2>
+        <div class="mt-chart" data-draw="failbars" data-source="failq" style="min-height:300px"></div>
+        <p class="mt-note">The 20 questions with the most failures in the selected runs (only runs with per-question data, from 2026-12-16), with how many runs they were in. Hover for the models that failed it.</p>
+      </div>
+      <div class="mt-card" id="card-dnr">
+        <h2>Attempts that did not run</h2>
+        <div class="mt-twrap mt-twrap-free" style="max-height:none">
+          <table id="dnr-table" data-source="runsf" data-row-key="run">
+            <thead><tr><th data-field="when">Date</th><th data-field="model">Model</th><th data-field="variant">Variant</th><th data-field="engine">Engine</th><th data-field="version">Version</th><th data-field="fails">What happened</th></tr></thead>
+            <tbody data-draw="dnrt"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <p class="mt-count"><span data-draw="failq-count">—</span> questions with at least one failure.</p>
+    <div class="mt-twrap">
+      <table id="failq-table" data-source="failq" data-row-key="test">
+        <thead><tr>
+          <th data-field="test" data-sort="failqt"><button type="button">Question</button></th>
+          <th data-field="set" data-sort="failqt"><button type="button">Set</button></th>
+          <th data-field="runs" data-sort="failqt" class="n"><button type="button">Runs</button></th>
+          <th data-field="fails" data-sort="failqt" class="n"><button type="button">Failed</button></th>
+          <th data-field="fail_pct" data-sort="failqt" class="n"><button type="button">Failed %</button></th>
+          <th data-field="models" data-sort="failqt"><button type="button">Failed with</button></th>
+                  </tr></thead>
+        <tbody data-draw="failqt"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="runs" data-section hidden>
+    <p class="mt-count"><span data-draw="runs-count">—</span> runs. Click a heading to sort.</p>
+    <div class="mt-twrap">
+      <table id="runs-table" data-source="runsf" data-row-key="run">
+        <thead><tr>
+          <th data-field="when" data-sort="runst"><button type="button">When</button></th>
+          <th data-field="status" data-sort="runst"><button type="button">Status</button></th>
+          <th data-field="gpu" data-sort="runst"><button type="button">GPU</button></th>
+          <th data-field="model" data-sort="runst"><button type="button">Model</button></th>
+          <th data-field="variant" data-sort="runst"><button type="button">Variant</button></th>
+          <th data-field="quant" data-sort="runst"><button type="button">Quant</button></th>
+          <th data-field="engine" data-sort="runst"><button type="button">Engine</button></th>
+          <th data-field="version" data-sort="runst"><button type="button">Version</button></th>
+          <th data-field="drafter" data-sort="runst"><button type="button">Drafter</button></th>
+          <th data-field="context" data-sort="runst" class="n"><button type="button">Ctx K</button></th>
+          <th data-field="setting" data-sort="runst"><button type="button">Setting / label</button></th>
+          <th data-field="set" data-sort="runst"><button type="button">Set</button></th>
+          <th data-field="passed" data-sort="runst" class="n"><button type="button">Passed</button></th>
+          <th data-field="total" data-sort="runst" class="n"><button type="button">Of</button></th>
+          <th data-field="score_pct" data-sort="runst" class="n"><button type="button">%</button></th>
+          <th data-field="avg_s" data-sort="runst" class="n"><button type="button">s / question</button></th>
+          <th data-field="write_tps" data-sort="runst" class="n"><button type="button">write tok/s</button></th>
+          <th data-field="s_per_call" data-sort="runst" class="n"><button type="button">s / call</button></th>
+          <th data-field="fails" data-sort="runst"><button type="button">Failed questions</button></th>
+                    <th data-field="run" data-sort="runst"><button type="button">Run id</button></th>
+        </tr></thead>
+        <tbody data-draw="runst"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <details id="about">
+    <summary>What the sets, settings and sources mean</summary>
+    <p class="mt-note"><b>The test suite:</b> an agent for home-network security questions that looks things up with tools (connection history, alerts, device lists) and must answer with facts, a verdict and what to do. Each question has fixed checks; a question passes only when every check passes. Question names are replaced by neutral codes per set (core41-07, g40-12, …) because the originals describe a real home network.</p>
+    <p class="mt-note"><b>Sets:</b> 41 = the 41 standard home-network questions; alerts = 12 real alerts; ai-parts = 24 checks of single AI steps; gemini40 = 40 questions written with Gemini; followup = 5 follow-up questions; general = 35 general questions; quick = a 6-question settings check taken from the 41; adversarial = 3 prompt-injection cases. "5 sets" = 41 + ai-parts + gemini40 + followup + general (145 questions); "+alerts" adds the 12 alerts (157).</p>
+    <p class="mt-note"><b>Settings:</b> drafter = speculative decoding helper (dflash2 or mtp); spec = draft length; KV = key/value cache type; think budget = reasoning tokens allowed per answer; answer temp = temperature for the final answer; context = max context in thousands of tokens. "Daily-use server" (Production) = the set-up the agent ran on day to day at that time.</p>
+    <p class="mt-note"><b>Sources:</b> the test-suite history (every question, from 2026-12-16), the test-chain run logs and basalt-bench outputs, and the llama.cpp-era results of 2026-12-13/14. Runs from the logs only have set scores; per-question data comes from the history. Speed (write tok/s, s per call) is from the agent's AI-call log of each run, where it was recorded. Written reports: <a href="https://github.com/dunkman/Basalt-Ampere/discussions/144">Basalt-Ampere #144</a>, <a href="https://github.com/dunkman/Basalt-Ampere/discussions/123">#123</a>, <a href="https://github.com/dunkman/Basalt-Ampere/discussions/126">#126</a>. Engines: <a href="https://github.com/dunkman/Basalt-Ampere">Basalt-Ampere</a>, <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a>. Charts: <a href="https://d3js.org">d3</a> (ISC licence).</p>
+  </details>
+</div>
+
+<script>
+// Shared helpers and page state.
+window.MT = {
+  F: ['gpu', 'engine', 'version', 'model', 'variant', 'quant', 'drafter', 'context'],
+  sort: { cfgt: { f: 'five', dir: -1 }, bencht: { f: 'tg_conv', dir: -1 }, failqt: { f: 'fails', dir: -1 }, runst: { f: 'when', dir: -1 } },
+  match(r, p, fields) {
+    for (const f of fields) { const v = p[f]; if (v !== undefined && v !== null && v !== '' && String(r[f]) !== String(v)) return false; }
+    return true;
+  },
+  fmt(v, d) { if (v === null || v === undefined || v === '') return ''; if (typeof v === 'number') return d === undefined ? String(v) : v.toFixed(d).replace(/\.0+$/, ''); return String(v); },
+  cmp(a, b) { const na = a === null || a === undefined || a === '', nb = b === null || b === undefined || b === '';
+    if (na && nb) return 0; if (na) return 1; if (nb) return -1;
+    return (typeof a === 'number' && typeof b === 'number') ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true }); },
+  sorted(rows, s) { return rows.slice().sort((a, b) => { const c = MT.cmp(a[s.f], b[s.f]); const na = a[s.f] === null || a[s.f] === undefined || a[s.f] === ''; const nb = b[s.f] === null || b[s.f] === undefined || b[s.f] === ''; return (na || nb) ? c : c * s.dir; }); },
+  table(tbody, name, srcId, key, cols, opt) {
+    const d = dash.data(srcId);
+    tbody.replaceChildren();
+    if (d.status === 'error') { const tr = tbody.insertRow(); const td = tr.insertCell(); td.colSpan = cols.length; td.textContent = 'This table could not load.'; return; }
+    if (d.status !== 'ok' || !Array.isArray(d.data)) return;
+    for (const r of MT.sorted(d.data, MT.sort[name])) {
+      const tr = tbody.insertRow(); tr.dataset.key = encodeURIComponent(String(r[key]));
+      if (r.production === true) { tr.className = 'mt-prod'; tr.title = 'This set-up was used as the daily-use server (the one the agent ran on day to day)'; }
+      if (opt && opt.before) opt.before(tr, r);
+      for (const c of cols) {
+        const td = tr.insertCell(); const v = r[c.f];
+        td.textContent = c.fmtf ? c.fmtf(v, r) : MT.fmt(v, c.d);
+        if (c.f === 'model' && r.production === true) { const bd = document.createElement('span'); bd.className = 'mt-badge'; bd.textContent = 'daily use'; td.append(' ', bd); }
+        if (c.n) td.className = 'n'; if (c.wrap) td.className = 'mt-wrap';
+        if (c.cls) { const k = c.cls(v, r); if (k) td.classList.add(k); }
+        if (c.node) c.node(td, v, r);
+      }
+      if (opt && opt.after) opt.after(tbody, tr, r);
+    }
+  },
+  open: new Set(), picked: new Set(),
+  palette(models) { const m = new Map(); models.forEach((x, i) => m.set(x, dash.colors[i % dash.colors.length])); return m; },
+  allModels() { const r = dash.data('runs'); return r.status === 'ok' ? [...new Set(r.data.map((x) => x.model))].sort() : []; },
+  tipAt(tip, box, ev, html) { tip.hidden = false; tip.replaceChildren(); for (const line of html) { const dv = document.createElement('div'); dv.textContent = line; tip.appendChild(dv); }
+    const b = box.getBoundingClientRect(); let x = ev.clientX - b.left + 12, y = ev.clientY - b.top + 12;
+    const w = tip.offsetWidth, h = tip.offsetHeight; if (x + w > b.width) x = Math.max(0, ev.clientX - b.left - w - 12); if (y + h > b.height) y = Math.max(0, b.height - h);
+    tip.style.left = x + 'px'; tip.style.top = y + 'px'; },
+};
+</script>
+
+<script>
+// Calculations: everything below follows the filters at the top.
+const SETS5 = ['41', 'ai-parts', 'gemini40', 'followup', 'general'];
+const FIELD = { '41': 's_41', 'alerts': 's_alerts', 'ai-parts': 's_aiparts', 'gemini40': 's_gemini40', 'followup': 's_followup', 'general': 's_general', 'quick6': 's_quick6' };
+function filterRuns(runs) {
+  const p = dash.params(); const q = String(p.q || '').toLowerCase().trim();
+  return runs.filter((r) => MT.match(r, p, MT.F)
+    && (!p.prod || (p.prod === 'prod' ? r.production === true : r.production !== true))
+    && (!q || [r.gpu, r.model, r.variant, r.quant, r.engine, r.version, r.drafter, r.setting, r.fails, r.set, r.run].join(' ').toLowerCase().includes(q)));
+}
+dash.calc('runsf', { inputs: ['runs'], title: 'Runs in the selection', description: 'Test runs that match the filters, newest first.',
+  fn: (runs) => filterRuns(runs).sort((a, b) => b.when.localeCompare(a.when)) });
+dash.calc('cfg', { inputs: ['runs', 'bench'], title: 'Set-ups compared', description: 'Runs grouped by engine, version, model, variant, quant and settings; set scores are the average passed over the runs of that set.',
+  fn: (runs, bench) => {
+    const g = new Map();
+    for (const r of filterRuns(runs)) { if (r.status !== 'ran') continue; if (!g.has(r.config)) g.set(r.config, []); g.get(r.config).push(r); }
+    const avg = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
+    const r1 = (x) => x === null ? null : Math.round(x * 10) / 10;
+    const out = [];
+    for (const [config, rs] of g) {
+      const f = rs[0]; const row = { config, gpu: f.gpu, model: f.model, variant: f.variant, quant: f.quant, engine: f.engine, version: f.version, drafter: f.drafter,
+        spec: f.spec, kv: f.kv, budget: f.budget, effort: f.effort, answer_temp: f.answer_temp, context: f.context, production: rs.some((x) => x.production === true), runs: rs.length };
+      for (const [s, fld] of Object.entries(FIELD)) { const v = rs.filter((x) => x.set === s && x.total).map((x) => x.passed); row[fld] = r1(avg(v)); }
+      const have5 = SETS5.every((s) => row[FIELD[s]] !== null);
+      row.five = have5 ? r1(SETS5.reduce((t, s) => t + row[FIELD[s]], 0)) : null;
+      row.six = have5 && row.s_alerts !== null ? r1(row.five + row.s_alerts) : null;
+      const tq = rs.filter((x) => x.avg_s !== null && x.total && x.set !== 'quick6'); const nq = tq.reduce((t, x) => t + x.total, 0);
+      row.avg_s = nq ? r1(tq.reduce((t, x) => t + x.avg_s * x.total, 0) / nq) : null;
+      row.write_tps = r1(avg(rs.filter((x) => x.write_tps).map((x) => x.write_tps)));
+      row.s_per_call = r1(avg(rs.filter((x) => x.s_per_call).map((x) => x.s_per_call)));
+      row.prefill_tps = r1(avg(rs.filter((x) => x.prefill_tps).map((x) => x.prefill_tps)));
+      const fc = rs.filter((x) => x.failed_calls !== null && x.failed_calls !== undefined); row.failed_calls = fc.length ? fc.reduce((t, x) => t + x.failed_calls, 0) : null;
+      const bm = bench.filter((b) => b.method === 'basalt-bench' && b.version === f.version && b.model === f.model && b.variant === f.variant && b.quant === f.quant
+        && (f.model === 'Mistral 5 Nano' || b.drafter === f.drafter) && String(b.spec) === String(f.spec === 'default' ? '8' : f.spec));
+      const bl = bm[bm.length - 1]; row.bench_tg = bl ? bl.tg_conv : null; row.bench_pp = bl ? bl.pp16k : null;
+      const ds = rs.map((x) => x.when.slice(0, 10)).sort(); row.dates = ds[0] === ds[ds.length - 1] ? ds[0] : ds[0] + ' to ' + ds[ds.length - 1];
+      out.push(row);
+    }
+    return out;
+  } });
+dash.calc('best', { inputs: ['cfg'], title: 'Best in the selection', description: 'The set-up with the highest five-set score, and the one with the fastest measured writing.',
+  fn: (cfg) => {
+    const lab = (c) => [c.model, c.variant !== 'stock' ? c.variant : '', c.quant, c.engine === 'Basalt-Ampere' ? c.version : c.engine + ' ' + c.version, c.drafter, c.budget !== 2048 && c.budget !== '-' ? 'budget ' + c.budget : '', c.context + 'K'].filter(Boolean).join(' ');
+    const a = cfg.filter((c) => c.five !== null).sort((x, y) => y.five - x.five)[0];
+    const b = cfg.filter((c) => c.write_tps !== null).sort((x, y) => y.write_tps - x.write_tps)[0];
+    return [{ five: a ? a.five : null, five_name: a ? lab(a) : 'no set-up with all five sets', tps: b ? b.write_tps : null, tps_name: b ? lab(b) : 'no speed data' }];
+  } });
+dash.calc('kpis', { inputs: ['runsf', 'cfg'], title: 'Headline counts', description: 'Counts over the runs in the selection.',
+  fn: (runsf, cfg) => {
+    const ran = runsf.filter((r) => r.status === 'ran' && r.total);
+    const q = ran.reduce((t, r) => t + r.total, 0), p = ran.reduce((t, r) => t + r.passed, 0);
+    return [{ runs: ran.length, questions: q, setups: cfg.length, models: new Set(runsf.map((r) => r.model + ' ' + r.variant)).size,
+      pass_pct: q ? Math.round(1000 * p / q) / 10 : null, didnt: runsf.filter((r) => r.status !== 'ran').length }];
+  } });
+dash.calc('benchf', { inputs: ['bench'], title: 'Benchmarks in the selection', description: 'Speed benchmark rows that match the engine, version, model, variant and quant filters.',
+  fn: (bench) => { const p = dash.params(); const q = String(p.q || '').toLowerCase().trim();
+    return bench.filter((b) => MT.match(b, p, ['gpu', 'engine', 'version', 'model', 'variant', 'quant']) && (!q || [b.gpu, b.model, b.variant, b.quant, b.engine, b.version, b.drafter, b.method].join(' ').toLowerCase().includes(q))); } });
+// Charts group by model and quant; a GPU other than the one most runs used is added to the name.
+const GPU_MAIN = 'RTX 3060 12 GB';
+const bkey = (b) => [b.model, b.variant !== 'stock' ? b.variant : '', b.quant, b.gpu && b.gpu !== GPU_MAIN ? b.gpu : ''].filter(Boolean).join(' · ');
+dash.calc('benchft', { inputs: ['benchf'], title: 'Benchmarks in the table', description: 'The benchmarks in the selection, only those of the model picked in the range chart when one is picked.',
+  fn: (benchf) => { const g = dash.params().bgroup || ''; return g ? benchf.filter((b) => bkey(b) === g) : benchf; } });
+dash.calc('failq', { inputs: ['runsf', 'tests'], title: 'Failed questions', description: 'Per question: in how many of the selected runs with per-question data it failed, with which models, and the check that failed most often.',
+  fn: (runsf, tests) => {
+    const sel = new Map(runsf.filter((r) => r.source === 'test history').map((r) => [r.run, r]));
+    const g = new Map();
+    for (const t of tests) { const r = sel.get(t.run); if (!r) continue;
+      if (!g.has(t.test)) g.set(t.test, { test: t.test, set: t.set, runs: 0, fails: 0, m: new Map(), why: new Map() });
+      const x = g.get(t.test); x.runs++;
+      if (t.ok === 'fail') { x.fails++; const mk = r.model + (r.variant !== 'stock' ? ' ' + r.variant : '') + ' ' + r.quant; x.m.set(mk, (x.m.get(mk) || 0) + 1);
+        const why = (t.reason || '').split('; ')[0] || '(no check named)'; x.why.set(why, (x.why.get(why) || 0) + 1); } }
+    return [...g.values()].filter((x) => x.fails > 0).map((x) => ({ test: x.test, set: x.set, runs: x.runs, fails: x.fails, fail_pct: Math.round(1000 * x.fails / x.runs) / 10,
+      models: [...x.m.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => k + ' ×' + n).join(', '),
+      reason: [...x.why.entries()].sort((a, b) => b[1] - a[1])[0][0] }));
+  } });
+</script>
+
+<script>
+// Filters, tabs and sorting (listeners only; the drawings below do the writing).
+function optDraw(name, field, srcs) {
+  dash.draw(name, (sel) => {
+    const vals = new Set();
+    for (const s of srcs) { const d = dash.data(s); if (d.status === 'ok') d.data.forEach((r) => { if (r[field] !== undefined && r[field] !== null && r[field] !== '' && r[field] !== '-') vals.add(String(r[field])); }); }
+    const all = [...vals].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    sel.replaceChildren(new Option('All', ''), ...all.map((v) => new Option(field === 'context' ? v + 'K' : v, v)));
+    sel.value = String(dash.params()[field] ?? '');
+    sel.onchange = () => dash.setParams({ [field]: sel.value || null });
+  });
+}
+optDraw('f-gpu', 'gpu', ['runs', 'bench']); optDraw('f-engine', 'engine', ['runs', 'bench']); optDraw('f-version', 'version', ['runs', 'bench']); optDraw('f-model', 'model', ['runs', 'bench']);
+optDraw('f-variant', 'variant', ['runs', 'bench']); optDraw('f-quant', 'quant', ['runs', 'bench']); optDraw('f-drafter', 'drafter', ['runs']); optDraw('f-context', 'context', ['runs']);
+document.querySelectorAll('#f-q').forEach((el) => { let t; el.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => dash.setParams({ q: el.value.trim() || null }), 250); }); });
+document.querySelectorAll('#f-prod').forEach((el) => el.addEventListener('change', () => dash.setParams({ prod: el.value || null })));
+document.querySelectorAll('#yset').forEach((el) => el.addEventListener('change', () => dash.setParams({ yset: el.value })));
+document.querySelectorAll('#tset').forEach((el) => el.addEventListener('change', () => dash.setParams({ tset: el.value })));
+['tfrom', 'tto'].forEach((k) => document.querySelectorAll('#' + k).forEach((el) => {
+  el.addEventListener('change', () => { if (!el.value) dash.setParams({ [k]: null }); else if (el.validity.valid && el.value >= '2026-12-01') dash.setParams({ [k]: el.value }); });
+  el.addEventListener('blur', () => { el.value = dash.params()[k] || ''; });
+}));
+const isoDay = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+document.querySelectorAll('.mt-tctl button[data-days]').forEach((b) => b.addEventListener('click', () => {
+  const n = Number(b.dataset.days); const from = n ? isoDay(new Date(Date.now() - (n - 1) * 86400000)) : '';
+  document.querySelectorAll('#tfrom').forEach((i) => { i.value = from; }); document.querySelectorAll('#tto').forEach((i) => { i.value = ''; });
+  dash.setParams({ tfrom: from || null, tto: null });
+}));
+document.querySelectorAll('#bmetric').forEach((el) => el.addEventListener('change', () => { dash.setParams({ bmetric: el.value }); MT.sort.bencht = { f: el.value, dir: -1 }; dash.draw('bencht'); }));
+document.querySelectorAll('#f-reset').forEach((el) => el.addEventListener('click', () => {
+  dash.resetParams(); document.querySelectorAll('#f-q').forEach((i) => { i.value = ''; }); document.querySelectorAll('#f-prod').forEach((i) => { i.value = ''; });
+  document.querySelectorAll('#yset').forEach((i) => { i.value = 'five'; }); document.querySelectorAll('#tset').forEach((i) => { i.value = '41'; }); document.querySelectorAll('#tfrom, #tto').forEach((i) => { i.value = ''; }); document.querySelectorAll('#bmetric').forEach((i) => { i.value = 'tg_conv'; });
+}));
+function openTab(id) {
+  document.querySelectorAll('[data-section]').forEach((s) => { s.hidden = s.id !== id; });
+  document.querySelectorAll('.mt-tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === id)));
+  dash.setLink(id);
+  requestAnimationFrame(() => lockAll());
+}
+window.openTab = openTab;
+document.querySelectorAll('.mt-tab').forEach((b) => b.addEventListener('click', () => openTab(b.dataset.tab)));
+{ const h = (location.hash || '').slice(1); if (['overview', 'configs', 'speed', 'failures', 'runs'].includes(h)) openTab(h); }
+document.querySelectorAll('th[data-sort]').forEach((th) => th.addEventListener('click', () => {
+  const t = th.dataset.sort, f = th.dataset.field, s = MT.sort[t];
+  MT.sort[t] = { f, dir: s.f === f ? -s.dir : (['when'].includes(f) ? -1 : (th.classList.contains('n') ? -1 : 1)) };
+  document.querySelectorAll(`th[data-sort="${t}"]`).forEach((h) => h.setAttribute('aria-sort', h.dataset.field === f ? (MT.sort[t].dir > 0 ? 'ascending' : 'descending') : 'none'));
+  dash.draw(t);
+}));
+for (const [t, s] of Object.entries(MT.sort)) document.querySelectorAll(`th[data-sort="${t}"][data-field="${s.f}"]`).forEach((h) => h.setAttribute('aria-sort', 'descending'));
+function setTheme(t) {
+  document.querySelectorAll('#mt-page').forEach((p) => { p.classList.toggle('mt-dark', t === 'dark'); p.classList.toggle('mt-light', t === 'light'); });
+  document.querySelectorAll('#to-light').forEach((b) => { b.hidden = t !== 'dark'; });
+  document.querySelectorAll('#to-dark').forEach((b) => { b.hidden = t === 'dark'; });
+  try { localStorage.setItem('mt-theme', t); } catch (e) { /* storage blocked: the choice lasts this visit */ }
+}
+document.querySelectorAll('#to-light').forEach((b) => b.addEventListener('click', () => setTheme('light')));
+document.querySelectorAll('#to-dark').forEach((b) => b.addEventListener('click', () => setTheme('dark')));
+{ let t = 'dark'; try { t = localStorage.getItem('mt-theme') || 'dark'; } catch (e) { /* default */ } setTheme(t); }
+// Keep each table's box inside the window, so its sideways scroll bar is always on screen.
+// Keep the first n columns (the set-up) in place when a table scrolls sideways; fewer when they would leave too little room for the results.
+const MT_LOCK = { 'cfg-table': 14, 'runs-table': 11, 'bench-table': 10, 'failq-table': 2 };
+function lockCols(table) {
+  if (!table || !table.tHead || !table.tBodies[0]) return;
+  table.querySelectorAll('.mt-lock').forEach((c) => { c.classList.remove('mt-lock', 'mt-lock-last'); c.style.left = ''; });
+  const wrap = table.closest('.mt-twrap'); if (!wrap || !table.offsetParent) return;
+  const ths = [...table.tHead.rows[0].cells], w = ths.map((c) => c.offsetWidth);
+  let k = Math.min(MT_LOCK[table.id] || 0, ths.length); const max = wrap.clientWidth - Math.max(320, wrap.clientWidth * 0.25);
+  while (k > 1 && w.slice(0, k).reduce((a, b) => a + b, 0) > max) k--;
+  if (k < 1) k = 0;
+  const left = []; let x = 0; for (let i = 0; i < k; i++) { left.push(x); x += w[i]; }
+  for (const r of table.tBodies[0].rows) { const inr = r.cells[0] && r.cells[0].colSpan > 1 && r.cells[0].querySelector(':scope > .mt-detail-in'); if (inr) inr.style.width = wrap.clientWidth + 'px'; }
+  for (const r of [table.tHead.rows[0], ...table.tBodies[0].rows]) {
+    if (r.cells.length < k || r.cells[0].colSpan > 1) continue;
+    for (let i = 0; i < k; i++) { const c = r.cells[i]; c.classList.add('mt-lock'); if (i === k - 1) c.classList.add('mt-lock-last'); c.style.left = left[i] + 'px'; }
+  }
+}
+const lockAll = () => Object.keys(MT_LOCK).forEach((id) => lockCols(document.getElementById(id)));
+let mtLockT = 0;
+window.addEventListener('resize', () => { clearTimeout(mtLockT); mtLockT = setTimeout(lockAll, 120); });
+function lockAfter(tb, ...a) { MT.table(tb, ...a); lockCols(tb.closest('table')); }
+function fitTables() {
+  document.querySelectorAll('.mt-twrap').forEach((w) => {
+    if (w.classList.contains('mt-twrap-free') || !w.offsetParent) return;
+    const top = Math.max(0, w.getBoundingClientRect().top);
+    w.style.maxHeight = Math.max(260, Math.round(window.innerHeight - top - 14)) + 'px';
+  });
+}
+let mtFitT = 0;
+const mtFitSoon = () => { cancelAnimationFrame(mtFitT); mtFitT = requestAnimationFrame(fitTables); };
+window.addEventListener('resize', mtFitSoon);
+document.addEventListener('scroll', mtFitSoon, { capture: true, passive: true });
+document.querySelectorAll('.mt-tab').forEach((b) => b.addEventListener('click', mtFitSoon));
+setTimeout(fitTables, 300);
+let mtPrinted = null;
+window.addEventListener('beforeprint', () => { mtPrinted = [...document.querySelectorAll('[data-section]')].map((s) => [s, s.hidden]); mtPrinted.forEach(([s]) => { s.hidden = false; }); });
+window.addEventListener('afterprint', () => { if (mtPrinted) mtPrinted.forEach(([s, h]) => { s.hidden = h; }); mtPrinted = null; });
+</script>
+
+<script>
+// Drawings: numbers, tables and charts.
+function val(name, src, field, fmt) {
+  dash.draw(name, (el) => { const d = dash.data(src); el.classList.toggle('dash-skeleton', d.status === 'loading');
+    el.textContent = d.status === 'ok' && d.data && d.data[0] && d.data[0][field] !== null && d.data[0][field] !== undefined ? (fmt ? fmt(d.data[0][field]) : String(d.data[0][field])) : '—'; });
+}
+val('best-five', 'best', 'five'); val('best-five-name', 'best', 'five_name'); val('best-tps', 'best', 'tps'); val('best-tps-name', 'best', 'tps_name');
+val('k-runs', 'kpis', 'runs', (v) => v.toLocaleString('en')); val('k-q', 'kpis', 'questions', (v) => v.toLocaleString('en')); val('k-cfg', 'kpis', 'setups');
+val('k-models', 'kpis', 'models'); val('k-pass', 'kpis', 'pass_pct', (v) => v + ' %'); val('k-dnr', 'kpis', 'didnt');
+function cnt(name, src) { dash.draw(name, (el) => { const d = dash.data(src); el.textContent = d.status === 'ok' && Array.isArray(d.data) ? d.data.length.toLocaleString('en') : '—'; }); }
+cnt('cfg-count', 'cfg'); cnt('bench-count', 'benchft'); cnt('failq-count', 'failq');
+dash.draw('span', (el) => { const d = dash.data('runs'); if (d.status !== 'ok') { el.textContent = '—'; return; } const w = d.data.map((r) => r.when).sort(); el.textContent = w[0].slice(0, 10) + ' to ' + w[w.length - 1].slice(0, 10); });
+dash.draw('runs-count', (el) => { const d = dash.data('runsf'); el.textContent = d.status === 'ok' ? d.data.length.toLocaleString('en') : '—'; });
+
+const pctCls = (tot) => (v) => v === null || v === undefined ? '' : (v >= tot ? 'mt-ok' : (v < tot * 0.85 ? 'mt-bad' : ''));
+function runsOf(key) { const d = dash.data('runs'); return d.status === 'ok' ? d.data.filter((r) => r.config === key).sort((a, b) => a.when.localeCompare(b.when)) : []; }
+function detailRow(tbody, tr, r) {
+  if (!MT.open.has(r.config)) return;
+  tr.classList.add('mt-open');
+  const dr = tbody.insertRow(); dr.className = 'mt-detail'; const td = dr.insertCell(); td.colSpan = tr.cells.length;
+  const t = document.createElement('table'); t.dataset.source = 'runs'; t.dataset.rowKey = 'run';
+  const heads = [['when', 'When'], ['set', 'Set'], ['passed', 'Passed'], ['total', 'Of'], ['score_pct', '%'], ['avg_s', 's / question'], ['write_tps', 'write tok/s'], ['s_per_call', 's / call'], ['prefill_tps', 'prefill tok/s'], ['failed_calls', 'failed calls'], ['setting', 'Setting / label'], ['fails', 'Failed questions'], ['run', 'Run id']];
+  const hr = t.createTHead().insertRow(); for (const [f, h] of heads) { const th = document.createElement('th'); th.dataset.field = f; th.textContent = h; hr.appendChild(th); }
+  const b = t.createTBody();
+  for (const x of runsOf(r.config)) { const rr = b.insertRow(); rr.dataset.key = encodeURIComponent(x.run);
+    for (const [f] of heads) { const c = rr.insertCell(); c.textContent = MT.fmt(x[f]); if (['passed', 'total', 'score_pct', 'avg_s', 'write_tps', 's_per_call', 'prefill_tps', 'failed_calls'].includes(f)) c.className = 'n'; if (f === 'fails') c.className = 'mt-wrap';
+      if (f === 'score_pct' && x[f] !== null) c.classList.add(x[f] >= 100 ? 'mt-ok' : x[f] < 85 ? 'mt-bad' : 'n'); } }
+  const cap = document.createElement('p'); cap.className = 'mt-note'; cap.textContent = `All ${b.rows.length} runs of this set-up, oldest first. Every run is shown, also when the search box hides some.`;
+  const inner = document.createElement('div'); inner.className = 'mt-detail-in';
+  const bar = document.createElement('div'); bar.className = 'mt-xbar';
+  const eb = document.createElement('button'); eb.type = 'button'; eb.className = 'mt-btn mt-primary'; eb.textContent = '⤓ Export this set-up (.md)';
+  eb.setAttribute('aria-label', 'Export the settings of this set-up with its built-in benchmark results'); eb.onclick = (ev) => { ev.stopPropagation(); exportCfg(r); };
+  const en = document.createElement('span'); en.className = 'mt-note'; en.textContent = 'Settings, model link, commands and the built-in benchmark results (not the private test scores).';
+  bar.append(eb, en); const sc = document.createElement('div'); sc.className = 'mt-detail-scroll'; sc.appendChild(t);
+  inner.append(bar, sc, cap);
+  if (MT.exp && MT.exp.config === r.config) { const ex = document.createElement('div'); ex.className = 'mt-export'; renderExport(ex, MT.exp); inner.appendChild(ex); }
+  inner.onclick = (ev) => ev.stopPropagation();
+  td.appendChild(inner);
+}
+dash.draw('cfgt', (tb) => lockAfter(tb, 'cfgt', 'cfg', 'config', [
+  { f: 'gpu' }, { f: 'model' }, { f: 'variant' }, { f: 'quant' }, { f: 'engine' }, { f: 'version' }, { f: 'drafter' }, { f: 'spec' }, { f: 'kv' }, { f: 'budget', n: 1 }, { f: 'effort' },
+  { f: 'answer_temp', n: 1 }, { f: 'context', n: 1 }, { f: 'runs', n: 1, node: (td, v, r) => { td.replaceChildren(); const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'mt-runsbtn';
+    bt.textContent = `${v} ${MT.open.has(r.config) ? '▾' : '▸'}`; bt.setAttribute('aria-expanded', String(MT.open.has(r.config))); bt.setAttribute('aria-label', `Show the ${v} runs of this set-up`); td.appendChild(bt); } }, { f: 's_41', n: 1, cls: pctCls(41) }, { f: 's_alerts', n: 1, cls: pctCls(12) }, { f: 's_aiparts', n: 1, cls: pctCls(24) },
+  { f: 's_gemini40', n: 1, cls: pctCls(40) }, { f: 's_followup', n: 1, cls: pctCls(5) }, { f: 's_general', n: 1, cls: pctCls(35) }, { f: 'five', n: 1 }, { f: 'six', n: 1 },
+  { f: 's_quick6', n: 1, cls: pctCls(6) }, { f: 'avg_s', n: 1 }, { f: 'write_tps', n: 1 }, { f: 's_per_call', n: 1 }, { f: 'prefill_tps', n: 1 }, { f: 'bench_tg', n: 1 }, { f: 'bench_pp', n: 1 },
+  { f: 'failed_calls', n: 1, cls: (v) => v ? 'mt-bad' : '' }, { f: 'dates' }], {
+  before: (tr, r) => { const td = tr.insertCell(); const cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'mt-cb'; cb.checked = MT.picked.has(r.config);
+    cb.setAttribute('aria-label', 'Compare this set-up'); cb.onclick = (ev) => ev.stopPropagation();
+    cb.onchange = () => { cb.checked ? MT.picked.add(r.config) : MT.picked.delete(r.config); dash.draw('cmp'); }; td.appendChild(cb);
+    tr.style.cursor = 'pointer'; tr.onclick = () => { MT.open.has(r.config) ? MT.open.delete(r.config) : MT.open.add(r.config); dash.draw('cfgt'); }; },
+  after: detailRow }));
+dash.draw('cmp', (el) => {
+  el.replaceChildren(); const d = dash.data('cfg');
+  if (d.status !== 'ok') { el.textContent = d.status === 'error' ? 'This comparison could not load.' : '—'; return; }
+  const all = new Map(d.data.map((c) => [c.config, c]));
+  const keys = [...MT.picked].filter((k) => all.has(k));
+  if (!keys.length) { const p = document.createElement('p'); p.className = 'mt-note'; p.textContent = 'Tick Compare on two or more set-ups in the table below (or click dots in the Overview chart) to see their runs side by side here.'; el.appendChild(p); return; }
+  const rowsDef = [['41', '41 home questions', 41], ['alerts', 'alerts', 12], ['ai-parts', 'ai-parts', 24], ['gemini40', 'gemini40', 40], ['followup', 'followup', 5], ['general', 'general', 35], ['quick6', 'quick check', 6],
+    ['@five', '5 sets /145', 145], ['@six', '+alerts /157', 157], ['#avg_s', 's / question (lower is better)'], ['#write_tps', 'write tok/s'], ['#s_per_call', 's / AI call (lower is better)'], ['#prefill_tps', 'prefill tok/s'], ['#bench_tg', 'bench conv tok/s'], ['#bench_pp', 'bench 16K prompt tok/s'], ['@runs', 'runs']];
+  const wrap = document.createElement('div'); wrap.className = 'mt-twrap mt-twrap-free'; wrap.style.maxHeight = 'none';
+  const t = document.createElement('table'); t.dataset.source = 'cfg'; t.dataset.rowKey = 'config';
+  const hr = t.createTHead().insertRow(); const h0 = document.createElement('th'); h0.textContent = 'Set / measure'; hr.appendChild(h0);
+  for (const k of keys) { const th = document.createElement('th'); th.className = 'n'; const lab = document.createElement('div'); lab.textContent = cfgLabel(all.get(k)); const x = document.createElement('button'); x.type = 'button'; x.className = 'mt-btn mt-x'; x.textContent = '✕ Remove';
+    x.setAttribute('aria-label', 'Remove from comparison'); x.onclick = () => { MT.picked.delete(k); dash.draw('cmp'); dash.draw('cfgt'); }; th.append(x, lab); hr.appendChild(th); }
+  const b = t.createTBody();
+  const lowBetter = new Set(['#avg_s', '#s_per_call']);
+  for (const [id, name, tot] of rowsDef) {
+    const tr = b.insertRow(); const c0 = tr.insertCell(); c0.textContent = name;
+    const vals = keys.map((k) => { const c = all.get(k);
+      if (id.startsWith('@')) return { avg: c[id.slice(1)], txt: MT.fmt(c[id.slice(1)]) };
+      if (id.startsWith('#')) { const f = id.slice(1); const per = ['avg_s', 'write_tps', 's_per_call', 'prefill_tps'].includes(f) ? runsOf(k).filter((r) => r[f] !== null && r[f] !== undefined && (f !== 'avg_s' || r.set !== 'quick6')).map((r) => r[f]) : [];
+        return { avg: c[f], txt: c[f] === null ? '' : (per.length > 1 ? `${c[f]}  (${per.length} runs: ${d3.min(per)}–${d3.max(per)})` : MT.fmt(c[f])) }; }
+      const rs = runsOf(k).filter((r) => r.set === id && r.total); if (!rs.length) return { avg: null, txt: '' };
+      const a = Math.round(rs.reduce((s2, r) => s2 + r.passed, 0) / rs.length * 10) / 10;
+      return { avg: a, txt: rs.length > 1 ? `${a}  (${rs.map((r) => r.passed).join(', ')})` : String(a) }; });
+    const nums = vals.map((v) => v.avg).filter((v) => v !== null && v !== undefined);
+    const best = nums.length > 1 && id !== '@runs' ? (lowBetter.has(id) ? Math.min(...nums) : Math.max(...nums)) : null;
+    vals.forEach((v) => { const c = tr.insertCell(); c.className = 'n'; c.textContent = v.txt; if (best !== null && v.avg === best) c.classList.add('mt-best'); });
+  }
+  wrap.appendChild(t); el.appendChild(wrap);
+  const p = document.createElement('p'); p.className = 'mt-note'; p.textContent = 'Each cell is the average, with every run in brackets where there is more than one. The best value in each row is green. "✕ Remove" above a set-up takes it out of the comparison.';
+  el.appendChild(p);
+});
+dash.draw('bencht', (tb) => lockAfter(tb, 'bencht', 'benchft', 'id', [
+  { f: 'when' }, { f: 'method' }, { f: 'gpu' }, { f: 'engine' }, { f: 'version' }, { f: 'model' }, { f: 'variant' }, { f: 'quant' }, { f: 'drafter' },
+  { f: 'pp16k', n: 1 }, { f: 'pp64k', n: 1 }, { f: 'pp22k', n: 1 }, { f: 'tg_conv', n: 1 }, { f: 'tg_struct', n: 1 }, { f: 'tg_prose', n: 1 }, { f: 'acc_conv', n: 1 }, { f: 'acc_struct', n: 1 }, { f: 'acc_prose', n: 1 }], {
+  before: (tr, r) => { const td = tr.insertCell(); const b = document.createElement('button'); b.type = 'button'; b.className = 'mt-runsbtn'; b.textContent = '⤓ .md';
+    b.setAttribute('aria-label', `Export the set-up and results of this benchmark (${r.model} ${r.quant} ${r.version})`); b.onclick = () => showExport([r], `${r.model} ${r.quant} ${r.version} ${r.drafter}`); td.appendChild(b); } }));
+dash.draw('failqt', (tb) => lockAfter(tb, 'failqt', 'failq', 'test', [
+  { f: 'test' }, { f: 'set' }, { f: 'runs', n: 1 }, { f: 'fails', n: 1 }, { f: 'fail_pct', n: 1 }, { f: 'models', wrap: 1 }]));
+dash.draw('runst', (tb) => lockAfter(tb, 'runst', 'runsf', 'run', [
+  { f: 'when' }, { f: 'status', cls: (v) => v !== 'ran' ? 'mt-bad' : '' }, { f: 'gpu' }, { f: 'model' }, { f: 'variant' }, { f: 'quant' }, { f: 'engine' }, { f: 'version' }, { f: 'drafter' }, { f: 'context', n: 1 },
+  { f: 'setting' }, { f: 'set' }, { f: 'passed', n: 1 }, { f: 'total', n: 1 }, { f: 'score_pct', n: 1, cls: (v) => v === null ? '' : v >= 100 ? 'mt-ok' : v < 85 ? 'mt-bad' : '' },
+  { f: 'avg_s', n: 1 }, { f: 'write_tps', n: 1 }, { f: 's_per_call', n: 1 }, { f: 'fails', wrap: 1 }, { f: 'run' }]));
+dash.draw('dnrt', (tb) => { const d = dash.data('runsf'); tb.replaceChildren(); if (d.status !== 'ok') return;
+  for (const r of d.data.filter((x) => x.status !== 'ran')) { const tr = tb.insertRow(); tr.dataset.key = encodeURIComponent(r.run);
+    for (const f of ['when', 'model', 'variant', 'engine', 'version', 'fails']) { const td = tr.insertCell(); td.textContent = r[f] ?? ''; if (f === 'fails') td.className = 'mt-wrap'; } }
+  if (!tb.rows.length) { const td = tb.insertRow().insertCell(); td.colSpan = 6; td.textContent = 'None in the selection.'; } });
+
+const YTOT = { write_tps: null, five: 145, six: 157, s_41: 41, s_alerts: 12, s_aiparts: 24, s_gemini40: 40, s_followup: 5, s_general: 35, s_quick6: 6 };
+const YSET = { write_tps: null, five: null, six: null, s_41: '41', s_alerts: 'alerts', s_aiparts: 'ai-parts', s_gemini40: 'gemini40', s_followup: 'followup', s_general: 'general', s_quick6: 'quick6' };
+function cfgLabel(c) { return [c.model, c.variant !== 'stock' ? c.variant : '', c.quant, c.engine === 'Basalt-Ampere' ? c.version : c.engine + ' ' + c.version, c.drafter !== 'none' ? c.drafter : '', c.spec !== '8' && c.spec !== '-' ? 'spec ' + c.spec : '', c.kv !== 'int8' && c.kv !== '-' ? c.kv + ' KV' : '', c.budget !== 2048 && c.budget !== '-' ? 'budget ' + c.budget : '', c.answer_temp === 0 ? 'answer temp 0' : '', c.context + 'K', c.production ? 'Production' : ''].filter(Boolean).join(' · '); }
+let mtPicked = new Set();
+function legend(box, models, pal, redraw) {
+  const lg = document.createElement('div'); lg.className = 'mt-legend';
+  for (const m of models) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-pressed', String(mtPicked.has(m)));
+    const sw = document.createElement('span'); sw.className = 'mt-sw'; sw.style.background = pal.get(m); b.append(sw, document.createTextNode(m));
+    b.onclick = () => { mtPicked.has(m) ? mtPicked.delete(m) : mtPicked.add(m); dash.draw('scatter'); dash.draw('timeline'); };
+    b.title = 'Highlight this model (click again to clear)';
+    lg.appendChild(b); }
+  box.appendChild(lg);
+}
+dash.draw('scatter', (el) => {
+  const d = dash.data('cfg'); el.replaceChildren();
+  if (d.status === 'error') { el.textContent = 'This chart could not load.'; return; }
+  if (d.status !== 'ok') { el.textContent = '—'; return; }
+  const yf = dash.params().yset || 'five', spd = yf === 'write_tps', tot = YTOT[yf], pick = dash.params().ogroup || '';
+  const valf = spd ? (c) => c.write_tps : (c) => (c[yf] === null || c[yf] === undefined ? null : Math.round(c[yf] / tot * 1000) / 10);
+  const fmt = spd ? (v) => `${v} tok/s` : (v) => `${v} %`;
+  const groups = rangeGroups(d.data, valf); const vals = groups.flatMap((g) => g.vals.map((a) => a.v));
+  if (!vals.length) { el.textContent = 'No set-up in the selection has this measure.'; return; }
+  const setPick = (k) => dash.setParams({ ogroup: k });
+  pickBar(el, pick, setPick);
+  const raw = (c) => (spd ? `${c.write_tps} tok/s` + (c.five !== null && c.five !== undefined ? ` · 5 sets ${c.five}/145` : '') : `${c[yf]}/${tot} (${valf(c)} %)` + (c.write_tps ? ` · ${c.write_tps} tok/s` : ''));
+  rangeChart(el, { groups, pick, onPick: setPick, lo: spd ? 0 : Math.min(80, Math.floor((d3.min(vals.filter((v) => v >= 50)) ?? 80) / 5) * 5), hi: spd ? d3.max(vals) : 100, fmt, axisFmt: spd ? null : (v) => v + '%',
+    aria: spd ? 'Writing speed range per model' : 'Score range per model',
+    end: (g) => (g.min === g.max ? fmt(g.max) : `${spd ? g.min : g.min} – ${fmt(g.max)}`) + ` · best ${cfgSetup(g.best.it)}` + (spd ? '' : g.best.it.write_tps ? ` · ${g.best.it.write_tps} tok/s` : ''),
+    tip: (a) => [cfgLabel(a.it), raw(a.it), `${a.it.avg_s ?? '–'} s per question · ${a.it.runs} runs · ${a.it.dates}`, 'click: list all set-ups of this model'] });
+  const none = groups.filter((g) => !g.vals.length), lowc = spd ? [] : groups.flatMap((g) => g.vals.filter((a) => a.v < 50));
+  if (none.length || lowc.length) { const n = document.createElement('p'); n.className = 'mt-note';
+    n.textContent = (lowc.length ? 'Below the scale (red ▶ at the left edge): ' + lowc.map((a) => `${cfgLabel(a.it)} ${a.v} %`).join('; ') + '. ' : '') + (none.length ? 'No data for this measure: ' + none.map((g) => g.k).join(', ') + '.' : ''); el.appendChild(n); }
+  const pg = groups.find((g) => g.k === pick);
+  if (pg && pg.vals.length) {
+    const h = document.createElement('h3'); h.className = 'mt-subhead'; h.textContent = `All ${pg.vals.length} set-ups of ${pg.k}: click one to open it in Compare set-ups`; el.appendChild(h);
+    const box = document.createElement('div'); el.appendChild(box); const pal = MT.palette(MT.allModels());
+    hbars(box, pg.vals.slice().sort((a, b) => b.v - a.v), (a) => a.v, (a) => cfgSetup(a.it), (a) => [cfgLabel(a.it), raw(a.it), `${a.it.runs} runs · ${a.it.dates}`, 'click: open in Compare set-ups'], 80, spd ? ' tok/s' : ' %',
+      () => pal.get(pg.model) || dash.colors[0], (a) => raw(a.it), (a) => openCfg(a.it));
+  }
+});
+dash.draw('timeline', (el) => {
+  const d = dash.data('runsf'); el.replaceChildren();
+  if (d.status === 'error') { el.textContent = 'This chart could not load.'; return; }
+  if (d.status !== 'ok') { el.textContent = '—'; return; }
+  const P = dash.params(); const st = P.tset || '41', pick = P.tgroup || '';
+  const parse = d3.timeParse('%Y-%m-%d %H:%M');
+  const from = P.tfrom ? parse(P.tfrom + ' 00:00') : null, to = P.tto ? parse(P.tto + ' 23:59') : null;
+  const pts = d.data.filter((r) => r.status === 'ran' && r.set === st && r.total).map((r) => Object.assign({ _t: parse(r.when) }, r))
+    .filter((r) => (!from || r._t >= from) && (!to || r._t <= to));
+  if (!pts.length) { el.textContent = 'No runs of this set in the selection and dates.'; return; }
+  const LOW = 60, setPick = (k) => dash.setParams({ tgroup: k });
+  pickBar(el, pick, setPick, [['Time line of all models', '*']]);
+  const groups = rangeGroups(pts, (r) => r.score_pct);
+  const latest = (g) => g.rows.reduce((a, r) => (r.when > a.when ? r : a));
+  rangeChart(el, { groups, pick, onPick: setPick, lo: LOW, hi: 100, fmt: (v) => `${v} %`, axisFmt: (v) => v + '%', aria: `Run score range per model, ${st} set`,
+    end: (g) => (g.min === g.max ? `${g.max} %` : `${g.min} – ${g.max} %`) + ` · latest ${latest(g).score_pct} % (${latest(g).when.slice(5, 10)})`,
+    tip: (a) => [`${a.it.when} · ${a.it.passed}/${a.it.total} (${a.it.score_pct} %)`, cfgLabel(a.it), a.it.fails ? 'failed: ' + a.it.fails : 'no failures', 'click: show the time line of this model'] });
+  const low = pts.filter((p) => p.score_pct < LOW);
+  const n = document.createElement('p'); n.className = 'mt-note';
+  n.textContent = `${pts.length} runs of the ${st} set.` + (low.length ? ` Below ${LOW} % (red ▶ at the left edge): ` + low.map((p) => `${p.when.slice(0, 10)} ${p.model} ${p.version} ${p.passed}/${p.total}`).join('; ') + '.' : '');
+  el.appendChild(n);
+  const pg = pick === '*' ? { k: 'all models', rows: pts } : groups.find((g) => g.k === pick);
+  if (pg) {
+    const h = document.createElement('h3'); h.className = 'mt-subhead'; h.textContent = `Time line: ${pg.k} (${pg.rows.length} runs)`; el.appendChild(h);
+    const box = document.createElement('div'); box.className = 'mt-tl'; el.appendChild(box); timeScatter(box, pg.rows, st, pick);
+  }
+});
+function timeScatter(el, pts, st, pickKey) {
+  const models = MT.allModels(), pal = MT.palette(models);
+  const key = [st, pickKey, pts.length, pts[0].when].join('|'); if (MT.tkey !== key) { MT.tkey = key; MT.tz = d3.zoomIdentity; }
+  const W = el.clientWidth || 600, H = 300, m = { l: 48, r: 34, t: 34, b: 36 }, LOW = 60;
+  const ext = d3.extent(pts, (p) => p._t); const pad = Math.max(3600e3 * 6, (ext[1] - ext[0]) * 0.03);
+  const x0 = d3.scaleTime().domain([new Date(+ext[0] - pad), new Date(+ext[1] + pad)]).range([m.l, W - m.r]);
+  const y = d3.scaleLinear().domain([LOW, 100]).range([H - m.b, m.t]);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('class', 'mt-pan').attr('role', 'img')
+    .attr('aria-label', `Percent passed per run of the ${st} set over time`);
+  const cid = 'mt-clip-tl'; svg.append('clipPath').attr('id', cid).append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', H);
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat((v) => v + '%')).call((g) => g.selectAll('line,path').style('stroke', 'var(--cds-chart-axis)'));
+  svg.append('g').selectAll('line').data(y.ticks(4)).join('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y).attr('y2', y).style('stroke', 'var(--cds-chart-grid)');
+  const gx = svg.append('g').attr('transform', `translate(0,${H - m.b})`);
+  const tip = document.createElement('div'); tip.className = 'mt-tip'; tip.hidden = true; el.appendChild(tip);
+  const plot = svg.append('g').attr('clip-path', `url(#${cid})`);
+  const ok = pts.filter((p) => p.score_pct >= LOW), low = pts.filter((p) => p.score_pct < LOW);
+  const show = (ev, p) => MT.tipAt(tip, el, ev, [`${p.when} · ${p.passed}/${p.total} (${p.score_pct} %)`, cfgLabel(p), p.fails ? 'failed: ' + p.fails : 'no failures', p.setting ? 'setting: ' + p.setting : '', 'click: open this set-up in Compare set-ups']);
+  const pick = (ev, p) => openCfg(p);
+  const fade = (p) => mtPicked.size && !mtPicked.has(p.model) ? 0.12 : 0.85;
+  const dots = plot.append('g').selectAll('circle').data(ok).join('circle').attr('r', 5).attr('cy', (p) => y(p.score_pct))
+    .style('fill', (p) => pal.get(p.model)).style('stroke', (p) => p.production ? 'var(--color-fg)' : 'none').style('stroke-width', 1.5).style('opacity', fade).style('cursor', 'pointer')
+    .on('mousemove', show).on('mouseleave', () => { tip.hidden = true; }).on('click', pick);
+  const tri = plot.append('g').selectAll('path').data(low).join('path').attr('d', d3.symbol(d3.symbolTriangle, 70)()).style('fill', 'var(--cds-chart-status-critical)').style('cursor', 'pointer')
+    .on('mousemove', show).on('mouseleave', () => { tip.hidden = true; }).on('click', pick);
+  function apply() {
+    const x = MT.tz.rescaleX(x0);
+    gx.call(d3.axisBottom(x).ticks(Math.max(3, Math.floor(W / 110)))).call((g) => g.selectAll('line,path').style('stroke', 'var(--cds-chart-axis)'));
+    dots.attr('cx', (p) => x(p._t));
+    tri.attr('transform', (p) => `translate(${x(p._t)},${H - m.b - 6}) rotate(180)`);
+  }
+  const zoom = d3.zoom().scaleExtent([1, 400]).extent([[m.l, 0], [W - m.r, H]]).translateExtent([[m.l, 0], [W - m.r, H]])
+    .filter((ev) => ev.type === 'wheel' ? (ev.ctrlKey || ev.shiftKey) : !ev.button)
+    .on('zoom', (ev) => { MT.tz = ev.transform; apply(); });
+  svg.call(zoom).on('dblclick.zoom', null); svg.call(zoom.transform, MT.tz);
+  const zb = document.createElement('div'); zb.className = 'mt-zbar';
+  for (const [t, lab, f] of [['+', 'Zoom in', () => svg.call(zoom.scaleBy, 1.8)], ['−', 'Zoom out', () => svg.call(zoom.scaleBy, 1 / 1.8)], ['Reset', 'Show the whole time range', () => svg.call(zoom.transform, d3.zoomIdentity)]]) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'mt-btn'; b.textContent = t; b.setAttribute('aria-label', lab); b.onclick = f; zb.appendChild(b); }
+  el.appendChild(zb);
+  if (pickKey === '*') legend(el, models.filter((mm) => pts.some((p) => p.model === mm)), pal);
+}
+// ---- Export: a Markdown "set-up card" with a YAML block, for people and for coding agents to rebuild a benchmark set-up.
+// Only the built-in benchmark results are exported (the agent test suite is private).
+const MSRC = {
+  'Qwen4-35B-A3B|stock|Q4_K_S': { links: ['https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF'], pack: 'Qwen4-35B-A3B-GSQ-RCO-Q4_K_S-MTP-DFlash2.basalt', how: 'GSQ-RCO Q4_K_S GGUF converted to a .basalt pack' },
+  'Qwen4-35B-A3B|stock|IQ3_XXS': { links: ['https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF'], pack: 'Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-DFlash2.basalt', how: 'GSQ-RCO IQ3_XXS GGUF converted to a .basalt pack' },
+  'Qwen4-35B-A3B|stock|UD-Q8_K_XL': { links: ['https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF'], pack: 'Qwen4-35B-A3B-UD-Q8_K_XL-MTP-DFlash2.basalt', how: 'Unsloth UD-Q8_K_XL GGUF converted to a .basalt pack' },
+  'Qwen4-35B-A3B|Unbound v2.0|Q4_K_S': { links: ['https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF'], pack: 'Qwen4-35B-A3B-Unbound-Q4_K_S-MTP-DFlash2.basalt', how: 'Unbound v2.0 Q4_K_S GGUF converted to a .basalt pack' },
+  'Qwen4-35B-A3B|Unbound v2.0|Q8_0': { links: ['https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF'], pack: 'Qwen4-35B-A3B-Unbound-Q8_0-MTP-DFlash2.basalt', how: 'Unbound v2.0 Q8_0 GGUF converted to a .basalt pack' },
+  'Qwen4-35B-A3B|opencode-adapted|Q8_0': { links: ['https://huggingface.co/harness-hub/Qwen4-35B-A3B-opencode-adapted'], pack: 'Qwen4-35B-A3B-opencode-adapted-Q8_0-MTP-DFlash2.basalt', how: 'opencode-adapted Q8_0 GGUF converted to a .basalt pack' },
+  'Mistral 5 Nano|stock|MXFP4': { links: ['https://huggingface.co/jesdga/Mistral-5-Nano-Basalt'], pack: 'Mistral-5-Nano-Preview-MXFP4.basalt', how: 'ready-made Basalt pack, used as published', ready: true },
+  'Qwen3.6-35B-A3B|stock|': { links: ['https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF'], how: 'GGUF as published' },
+  'Qwen3.6-35B-A3B-MTP|stock|': { links: ['https://huggingface.co/unsloth/Qwen3.6-35B-A3B-MTP-GGUF'], how: 'GGUF as published' },
+  'Inkling-2-Mini|stock|': { links: ['https://huggingface.co/unsloth/Inkling-2-Mini-GGUF'], how: 'GGUF as published' },
+  'Muse Glimmer 1.5 30B|stock|': { links: ['https://huggingface.co/Betelgeuse-AI/Muse-Glimmer-1.5-30B-Betelgeuse-GGUF'], how: 'GGUF as published' },
+};
+const CONVERT = 'Converted with the engine\'s tools/convert/convert.py: --gguf <file> --compat-bf16 --no-vision, the MTP head from Qwen/Qwen4-35B-A3B (--mtp-source, draft vocab qwen4-mtp; needed for --drafter mtp) and the RadixArk Qwen4-35B-A3B DFlash2 drafter attached (--drafter), then --verify.';
+// Server commands for engines other than Basalt-Ampere, as they were run in these tests (model files under ./models).
+const QW36 = '--no-mmproj --jinja --reasoning-format deepseek -ngl 99 --cpu-moe --moe-cache-mib 6144 --moe-cache-cpu-share 0.75 -b 4096 -ub 4096 -t 6 -tb 12 -c 65536 -fa on -ctk q8_0 -ctv q8_0 --temp 0.6 --top-p 0.95 --top-k 20 --min-p 0.0 --repeat-penalty 1.0 --load-mode none';
+const ENGCMD = {
+  'llama.cpp|b13004|Qwen3.6-35B-A3B|Q8_0': { image: 'ghcr.io/ggml-org/llama.cpp:server-cuda-b13004', file: 'Qwen3.6-35B-A3B-Q8_0.gguf', args: QW36 },
+  'llama.cpp|b13004|Qwen3.6-35B-A3B|UD-Q5_K_XL': { image: 'ghcr.io/ggml-org/llama.cpp:server-cuda-b13004', file: 'Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf', args: QW36 },
+  'llama.cpp|b13235|Qwen4-35B-A3B|UD-Q8_K_XL': { image: 'ghcr.io/ggml-org/llama.cpp:server-cuda-b13235', file: 'UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf',
+    args: '--no-mmproj --jinja --reasoning-format deepseek -ngl 99 -t 6 -tb 12 -c 65536 -fa on -ctk q8_0 -ctv q8_0 --temp 0.7 --top-p 0.8 --top-k 20 --min-p 0.0 --presence-penalty 1.5 --cpu-moe --moe-cache-cpu-share 0.75 -b 4096 --load-mode none --lazy-mode off -ot per_layer_token_embd=CPU --moe-cache-mib 3072 -ub 4096' },
+  'llama.cpp (Unsloth fork)|b13146-mix|Inkling-2-Mini|UD-Q8_K_XL': { image: 'ghcr.io/ggml-org/llama.cpp:server-cuda-b13235', file: 'Inkling-2-Mini-UD-Q8_K_XL.gguf',
+    extra: '-v ./engine:/engine:ro -e LD_LIBRARY_PATH=/engine --entrypoint /engine/llama-server',
+    note: 'The llama-server binary is Unsloth\'s b13146-mix build (linux-x64-cuda12-newer), unpacked to ./engine and run inside the b13235 image.',
+    args: '--no-mmproj --jinja --reasoning-format deepseek -ngl 99 -t 6 -tb 12 -c 65536 -fa on -ctk q8_0 -ctv q8_0 --load-mode none --cpu-moe --moe-cache-mib 3072 --moe-cache-cpu-share 0.75 -b 4096 -ub 2048 --temp 1.0 --top-p 1.0 --top-k 0 --min-p 0.0 --chat-template-kwargs \'{"reasoning_effort":"none"}\'' },
+  'Betelgeuse|v0.10.1|Muse Glimmer 1.5 30B|FQ4-G256': { image: 'betelgeuse:sm86-v0.10.1', file: 'Muse-Glimmer-1.5-30B-FQ4-G256.gguf', port: 8085,
+    note: 'Image built from the Betelgeuse v0.10.1 source with its Dockerfile for sm_86; the drafter file Muse-Glimmer-DFlash-mix.gguf goes in ./models/drafts.',
+    args: '-c 65536 --parallel 1 --glimmer-mode agent --glimmer-draft /models/drafts/Muse-Glimmer-DFlash-mix.gguf' },
+};
+function engCmd(c) { return ENGCMD[`${c.engine}|${c.version}|${c.model}|${c.quant}`] || null; }
+// The full docker command that starts the server of a set-up, for any engine; '' when it was not recorded.
+function dockerCmd(b, c) {
+  if (b.engine === 'Basalt-Ampere') { const sc = serveCmd(b, c); if (!sc) return '';
+    return [`docker run -d --runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility -p 8085:8085 \\`,
+      `  -v ./packs:/m:ro -v ./cache:/data --entrypoint basalt basalt-ampere:${b.version} \\`, `  ${sc.replace(/^basalt /, '')}`].join('\n'); }
+  const e = engCmd(c || b); if (!e) return ''; const pt = e.port || 8080;
+  return [`docker run -d --runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility -p ${pt}:${pt} \\`,
+    `  -v ./models:/models:ro ${e.extra ? e.extra + ' ' : ''}${e.image} \\`, `  -m /models/${e.file} --host 0.0.0.0 --port ${pt} \\`, `  ${e.args}`].join('\n');
+}
+function msrc(b) { return MSRC[`${b.model}|${b.variant}|${b.quant}`] || MSRC[`${b.model}|${b.variant}|`] || { links: [], how: 'source not recorded' }; }
+function engineUrl(b) {
+  if (b.engine === 'Basalt-Ampere') return /^v0\.1\d/.test(b.version) ? `https://github.com/dunkman/Basalt-Ampere/releases/tag/${b.version}` : 'https://github.com/dunkman/Basalt-Ampere';
+  if (b.engine === 'llama.cpp' && /^b\d+$/.test(b.version)) return `https://github.com/ggml-org/llama.cpp/releases/tag/${b.version}`;
+  if (b.engine.startsWith('ik_llama')) return 'https://github.com/ikawrakow/ik_llama.cpp';
+  return '';
+}
+function benchCmd(b) {
+  if (b.engine !== 'Basalt-Ampere') return '';
+  const m = `--model /m/${msrc(b).pack || '<pack>.basalt'}`;
+  if (b.method.includes('community')) return `basalt-bench ${m} --community`;
+  if (b.model.startsWith('Mistral')) return `basalt-bench ${m} -p 16384,65536 -t conv,struct,prose --seed 1`;
+  const d = String(b.drafter).split(' ')[0];
+  return `basalt-bench ${m} -p 16384,65536 -t conv,struct,prose --seed 1 -- --ple-io ram --kv int8 --drafter ${d} --spec ${b.spec || 8}`;
+}
+function serveCmd(b, c) {
+  if (b.engine !== 'Basalt-Ampere') return '';
+  const pk = `/m/${msrc(b).pack || '<pack>.basalt'}`;
+  if (c) { const f = [`basalt serve ${pk} --host 0.0.0.0 --port 8085`, `--max-context ${c.context * 1024}`];
+    if (!b.model.startsWith('Mistral')) f.push('--ple-io ram');
+    if (c.effort && c.effort !== '-') f.push(`--reasoning-effort ${c.effort}`); if (c.budget && c.budget !== '-') f.push(`--reasoning-budget-tokens ${c.budget}`);
+    f.push('--thinking-temperature 0.7'); if (c.kv && c.kv !== '-' && c.kv !== 'fp8') f.push(`--kv ${c.kv}`);
+    const d = String(c.drafter).split(' ')[0]; if (!b.model.startsWith('Mistral') && d && d !== 'none') f.push(`--drafter ${d}`); if (/^\d+$/.test(String(c.spec))) f.push(`--spec ${c.spec}`);
+    return f.join(' '); }
+  if (b.model.startsWith('Mistral')) return `basalt serve ${pk} --host 0.0.0.0 --port 8085 --max-context 131072 --reasoning-effort low --reasoning-budget-tokens 2048 --thinking-temperature 0.7 --kv int8 --spec 8`;
+  const d = String(b.drafter).split(' ')[0];
+  return `basalt serve ${pk} --host 0.0.0.0 --port 8085 --max-context 131072 --ple-io ram --reasoning-effort low --reasoning-budget-tokens 2048 --thinking-temperature 0.7 --kv int8 --drafter ${d} --spec ${b.spec || 8}`;
+}
+const yv = (v) => (v === null || v === undefined || v === '' ? 'null' : typeof v === 'number' ? String(v) : JSON.stringify(String(v)));
+const RES = [['pp16k', 'prompt_16k_tok_s', 'Prompt reading, 16K tokens', 'tok/s'], ['pp64k', 'prompt_64k_tok_s', 'Prompt reading, 64K tokens', 'tok/s'], ['pp22k', 'prompt_22k_tok_s', 'Prompt reading, 22K tokens (second run)', 'tok/s'],
+  ['tg_conv', 'write_conv_tok_s', 'Writing, conversation', 'tok/s'], ['tg_struct', 'write_struct_tok_s', 'Writing, structured', 'tok/s'], ['tg_prose', 'write_prose_tok_s', 'Writing, prose', 'tok/s'],
+  ['acc_conv', 'accept_conv_pct', 'Draft acceptance, conversation', '%'], ['acc_struct', 'accept_struct_pct', 'Draft acceptance, structured', '%'], ['acc_prose', 'accept_prose_pct', 'Draft acceptance, prose', '%'], ['draft_len_conv', 'draft_len_conv', 'Accepted draft length, conversation', 'tokens']];
+// The machine behind each GPU, for the hardware part of an export.
+const HW = {
+  'RTX 3060 12 GB': { gpu: 'NVIDIA RTX 3060 12 GB (sm_86)', power: 170, cpu: 'Intel Core i5-12400', ram: '126 GiB DDR4', os: 'Linux, engine in Docker with the NVIDIA container runtime' },
+  'Arc A770 16 GB': { gpu: 'Intel Arc A770 16 GB', power: null, cpu: 'Intel Core i7-13700K', ram: '64 GB DDR5', os: 'Windows 11, llama.cpp SYCL build' },
+};
+function exportMd(rows, c) {
+  const b0 = rows[0], src = msrc(b0), today = new Date().toISOString().slice(0, 10), page = 'https://svwebo.github.io/local-llm-gpu-tests/';
+  const hw = HW[(c || b0).gpu] || HW[GPU_MAIN];
+  const y = ['---', 'format: gpu-llm-bench-setup/1', `exported: ${today}`, `source_page: ${page}`, 'license: "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), credit: SVWebo, local-llm-gpu-tests"', 'hardware:', `  gpu: ${yv(hw.gpu)}`, `  gpu_power_limit_w: ${hw.power ?? 'null'}`, `  cpu: ${yv(hw.cpu)}`, `  ram: ${yv(hw.ram)}`, `  os: ${yv(hw.os)}`,
+    'model:', `  name: ${yv(b0.model)}`, `  variant: ${yv(b0.variant)}`, `  quant: ${yv(b0.quant)}`, '  download:', ...(src.links.length ? src.links.map((l) => `    - ${l}`) : ['    []']),
+    `  pack_file: ${yv(src.pack || null)}`, `  how_made: ${yv(src.how + (b0.engine === 'Basalt-Ampere' && !src.ready && src.pack ? '. ' + CONVERT : ''))}`];
+  if (c) y.push('setup:', `  engine: ${yv(c.engine)}`, `  engine_version: ${yv(c.version)}`, `  drafter: ${yv(c.drafter)}`, `  spec: ${yv(c.spec)}`, `  kv_cache: ${yv(c.kv)}`, `  context_tokens: ${c.context * 1024}`,
+    `  reasoning_effort: ${yv(c.effort)}`, `  reasoning_budget_tokens: ${yv(c.budget)}`, `  thinking_temperature: ${c.engine === 'Basalt-Ampere' ? 0.7 : 'null'}`, `  answer_temperature: ${yv(c.answer_temp)}`, `  server_command: ${yv(dockerCmd(b0, c).replace(/ \\\n\s*/g, ' ') || null)}`);
+  if (c && engCmd(c) && engCmd(c).note) y.push(`  server_note: ${yv(engCmd(c).note)}`);
+  y.push(rows.some((b) => b._nobench) ? 'runs: []' : 'runs:');
+  for (const b of rows.filter((x) => !x._nobench)) {
+    y.push(`  - date: ${yv(b.when)}`, `    method: ${yv(b.method)}`, `    engine: ${yv(b.engine)}`, `    engine_version: ${yv(b.version)}`, `    engine_url: ${yv(engineUrl(b) || null)}`, `    drafter: ${yv(b.drafter)}`, `    spec: ${yv(b.spec || null)}`);
+    if (benchCmd(b)) y.push(`    bench_command: ${yv(benchCmd(b))}`, `    serve_command: ${yv(serveCmd(b, c))}`);
+    y.push('    results:'); for (const [k, n] of RES) if (b[k] !== null && b[k] !== undefined) y.push(`      ${n}: ${yv(b[k])}`);
+  }
+  y.push('---', '');
+  const t = [`# ${b0.model}${b0.variant !== 'stock' ? ' ' + b0.variant : ''} ${b0.quant} on one ${(c || b0).gpu || GPU_MAIN}`, '',
+    `Benchmark set-up${rows.length > 1 ? 's' : ''} and results exported from ${page} on ${today}. The YAML block above holds the same data for scripts and coding agents (Claude Code, opencode and others): give them this file and ask them to rebuild the set-up and run the same benchmark.`, '',
+    '## Hardware', '', `- GPU: ${hw.gpu}${hw.power ? ', power limit ' + hw.power + ' W' : ''}`, `- CPU / RAM: ${hw.cpu}, ${hw.ram}`, `- OS: ${hw.os}`, '',
+    '## Model', '', ...(src.links.length ? src.links.map((l) => `- Download: ${l}`) : ['- Download: not recorded']), src.pack ? `- Pack file: \`${src.pack}\`` : '', `- How it was made: ${src.how}.`, b0.engine === 'Basalt-Ampere' && !src.ready && src.pack ? `- ${CONVERT}` : '', ''];
+  if (c) { t.push('## Set-up settings', '', `- Engine: ${c.engine} ${c.version}${engineUrl(c) ? ' (' + engineUrl(c) + ')' : ''}`, `- Drafter: ${c.drafter}, spec ${c.spec}, KV cache ${c.kv}`, `- Context: ${c.context}K tokens`,
+      c.engine === 'Basalt-Ampere' ? `- Reasoning effort ${c.effort}, reasoning budget ${c.budget} tokens, thinking temperature 0.7, answer temperature ${c.answer_temp} (set in each request)`
+      : (c.effort !== '-' ? `- Reasoning effort ${c.effort}, reasoning budget ${c.budget} tokens, answer temperature ${c.answer_temp} (set in each request)` : '- Sampling as in the server command below'), '');
+    const dc = dockerCmd(b0, c);
+    if (dc) { t.push(`Start the ${c.engine} server with these settings:`, '', '```sh', dc, '```', ''); if (engCmd(c) && engCmd(c).note) t.push(engCmd(c).note, ''); }
+    else t.push(`The server command of this ${c.engine} set-up was not recorded.`, '');
+    if (rows.some((b) => b._nobench)) { if (benchCmd(b0)) t.push('There is no built-in benchmark of this exact set-up. To measure it yourself:', '', '```sh', benchCmd(b0), '```', '');
+      else t.push(`${c.engine} has no built-in benchmark in these tests, so this file holds the settings only.`, ''); } }
+  for (const b of rows.filter((x) => !x._nobench)) {
+    t.push(`## ${b.engine} ${b.version} · ${b.drafter}${b.spec && b.spec !== '-' ? ' · spec ' + b.spec : ''} · ${b.when}`, '');
+    const u = engineUrl(b); if (u) t.push(`Engine: ${u}`, '');
+    if (benchCmd(b)) {
+      t.push('Build the image from that tag (we used the repo Dockerfile with `--build-arg BASALT_MODELS=qwen4exp`), put the pack in `./packs`, then run the benchmark:', '', '```sh',
+        `docker run --rm --runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility --network none \\`,
+        `  --entrypoint /opt/basalt/bin/basalt-bench -v ./packs:/m:ro -v ./cache:/data basalt-ampere:${b.version} \\`, `  ${benchCmd(b).replace(/^basalt-bench /, '')}`, '```', '',
+        'Server with the same settings (answers were asked with temperature 0.2):', '', '```sh',
+        `docker run -d --runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -e NVIDIA_DRIVER_CAPABILITIES=compute,utility -p 8085:8085 \\`,
+        `  -v ./packs:/m:ro -v ./cache:/data --entrypoint basalt basalt-ampere:${b.version} \\`, `  ${serveCmd(b).replace(/^basalt /, '')}`, '```', '',
+        'If 128K context does not fit your card, use `--max-context 65536`. Older versions may name flags differently: check `basalt --help` for that version.', '');
+    } else t.push(`Measured as: ${b.method}${b.drafter && b.drafter !== 'none' ? ' (' + b.drafter + ')' : ''}. The exact command line was not recorded for this older run.`, '');
+    t.push('| Result | Value |', '| --- | ---: |'); for (const [k, , lab, unit] of RES) if (b[k] !== null && b[k] !== undefined) t.push(`| ${lab} | ${b[k]} ${unit} |`);
+    t.push('');
+  }
+  t.push('Single cold runs on one machine: your numbers will differ with driver, power limit, cooling and background load.', '');
+  return y.join('\n') + t.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
+}
+function showExport(rows, title) { MT.exp = { rows, title }; dash.draw('export'); requestAnimationFrame(() => { const e = [...document.querySelectorAll('[data-draw="export"]')].find((x) => x.offsetParent); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }); }
+function exportCfg(c) {
+  const bd = dash.data('bench'); const d1 = (v) => String(v).split(' ')[0];
+  const rows = bd.status === 'ok' ? bd.data.filter((b) => b.engine === c.engine && b.version === c.version && b.model === c.model && b.variant === c.variant && b.quant === c.quant && d1(b.drafter) === d1(c.drafter) && (!/^\d+$/.test(String(b.spec)) || String(b.spec) === String(c.spec))) : [];
+  const use = rows.length ? rows : [{ _nobench: true, when: c.dates, method: 'basalt-bench', engine: c.engine, version: c.version, model: c.model, variant: c.variant, quant: c.quant, drafter: c.drafter, spec: c.spec }];
+  MT.exp = { rows: use, title: `${c.model} ${c.variant !== 'stock' ? c.variant + ' ' : ''}${c.quant} ${c.version} ${c.drafter} ${c.context}K`, config: c.config, cfg: c };
+  MT.open.add(c.config); dash.draw('cfgt'); dash.draw('export');
+  requestAnimationFrame(() => { const e = document.querySelector('#cfg-table .mt-export'); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); });
+}
+function renderExport(el, x) {
+  const md = exportMd(x.rows, x.cfg), fname = ('llm-test_' + x.title).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 90) + '.md';
+  const nb = x.rows.filter((r) => !r._nobench).length;
+  const h = document.createElement('h3'); h.className = 'mt-subhead'; h.style.marginTop = '0'; h.textContent = `Export: ${x.title} (${nb ? nb + ' benchmark' + (nb > 1 ? 's' : '') : 'no built-in benchmark of this exact set-up'})`;
+  const p = document.createElement('p'); p.className = 'mt-note'; p.textContent = 'A Markdown file with a YAML block: readable as a how-to, and a coding agent (Claude Code, opencode and others) can use it to rebuild the set-up and rerun the benchmark. Only the built-in benchmark results are included.';
+  const bar = document.createElement('div'); bar.className = 'mt-xbar';
+  const dl = document.createElement('button'); dl.type = 'button'; dl.className = 'mt-btn mt-primary'; dl.textContent = `⤓ Download ${fname}`;
+  const cp = document.createElement('button'); cp.type = 'button'; cp.className = 'mt-btn'; cp.textContent = 'Copy to clipboard';
+  const cl = document.createElement('button'); cl.type = 'button'; cl.className = 'mt-btn'; cl.textContent = 'Close';
+  const st = document.createElement('span'); st.className = 'mt-note'; st.setAttribute('role', 'status');
+  const ta = document.createElement('textarea'); ta.readOnly = true; ta.value = md; ta.setAttribute('aria-label', 'Exported set-up as Markdown');
+  dl.onclick = () => { try { const u = URL.createObjectURL(new Blob([md], { type: 'text/markdown' })); const a = document.createElement('a'); a.href = u; a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); st.textContent = 'Download started. If nothing happens, use Copy or select the text below.'; } catch (e) { st.textContent = 'Download is blocked here: use Copy or select the text below.'; } };
+  cp.onclick = () => { const done = () => { st.textContent = 'Copied.'; }; const fb = () => { ta.select(); try { document.execCommand('copy'); done(); } catch (e) { st.textContent = 'Select the text below and copy it.'; } };
+    if (navigator.clipboard) navigator.clipboard.writeText(md).then(done, fb); else fb(); };
+  cl.onclick = () => { const wasCfg = !!x.config; MT.exp = null; if (wasCfg) dash.draw('cfgt'); dash.draw('export'); };
+  bar.append(dl, cp, cl, st); el.append(h, p, bar, ta);
+}
+dash.draw('export', (el) => { el.replaceChildren(); const x = MT.exp; if (!x || !x.rows.length || x.config) return; renderExport(el, x); });
+// Widest of these texts as the chart draws them, so end labels always get room.
+function textW(svg, texts) { const t = svg.append('text').attr('x', -9999).attr('y', -9999); let w = 0; for (const s of texts) { t.text(s); w = Math.max(w, t.node().getComputedTextLength()); } t.remove(); return w; }
+// Range rows: one row per group, a line from its lowest to its highest value, a dot per item, a ring on the best.
+// o: { groups: [{ k, model, vals: [{ v, it }], best }], pick, onPick(k), lo, hi, fmt(v), end(g), tip(val, g), aria }
+function rangeChart(el, o) {
+  const pal = MT.palette(MT.allModels()), col = (g) => pal.get(g.model) || dash.colors[0];
+  const has = o.groups.filter((g) => g.vals.length).sort((a, b) => b.best.v - a.best.v);
+  const W = el.clientWidth || 600, rh = 30, m = { t: 6, r: 190, b: 26 }; const H = m.t + has.length * rh + m.b;
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', o.aria);
+  m.r = Math.max(120, Math.min(Math.ceil(textW(svg, has.map(o.end))) + 18, W * 0.42));
+  const labs = svg.append('g').selectAll('text').data(has).join('text').text((g) => `${g.k} (${g.vals.length})`).attr('y', (g, i) => m.t + i * rh + 19)
+    .style('font-weight', (g) => g.k === o.pick ? 'var(--cds-font-weight-medium)' : null);
+  let lw = 0; labs.each(function () { lw = Math.max(lw, this.getComputedTextLength()); }); lw = Math.min(lw + 14, W * 0.4, W - m.r - 120);
+  labs.attr('x', lw - 8).attr('text-anchor', 'end').style('cursor', 'pointer').on('click', (ev, g) => o.onPick(o.pick === g.k ? '' : g.k));
+  const x = d3.scaleLinear().domain([o.lo, o.hi]).nice().range([lw, W - m.r]); const lo = x.domain()[0];
+  const cx = (v) => x(Math.max(lo, v));
+  svg.append('g').attr('transform', `translate(0,${H - m.b + 4})`).call(d3.axisBottom(x).ticks(Math.max(3, Math.floor((W - lw - m.r) / 90))).tickFormat(o.axisFmt || null)).call((g) => g.selectAll('line,path').style('stroke', 'var(--cds-chart-axis)'));
+  const tip = document.createElement('div'); tip.className = 'mt-tip'; tip.hidden = true; el.appendChild(tip);
+  const row = svg.insert('g', ':first-child').selectAll('g').data(has).join('g').attr('transform', (g, i) => `translate(0,${m.t + i * rh})`).style('cursor', 'pointer')
+    .attr('tabindex', 0).attr('role', 'button').attr('aria-label', (g) => `${g.k}: ${o.fmt(g.min)} to ${o.fmt(g.max)}, ${g.vals.length} items. Show them all`)
+    .on('click', (ev, g) => o.onPick(o.pick === g.k ? '' : g.k))
+    .on('keydown', (ev, g) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); o.onPick(o.pick === g.k ? '' : g.k); } });
+  row.append('rect').attr('x', 0).attr('width', W).attr('height', rh).style('fill', (g) => g.k === o.pick ? 'var(--color-border-line)' : 'transparent').style('opacity', 0.5);
+  row.append('line').attr('x1', (g) => cx(g.min)).attr('x2', (g) => cx(g.max)).attr('y1', 15).attr('y2', 15).style('stroke', col).style('stroke-width', 8).style('stroke-linecap', 'round').style('opacity', 0.35);
+  row.each(function (g) {
+    const gg = d3.select(this).append('g');
+    gg.selectAll('circle').data(g.vals.filter((a) => a.v >= lo)).join('circle').attr('cx', (a) => cx(a.v)).attr('cy', 15).attr('r', (a) => a === g.best ? 6 : 3.5)
+      .style('fill', (a) => a === g.best ? 'var(--color-panel)' : col(g)).style('stroke', col(g)).style('stroke-width', (a) => a === g.best ? 2.5 : 0)
+      .on('mousemove', (ev, a) => MT.tipAt(tip, el, ev, o.tip(a, g))).on('mouseleave', () => { tip.hidden = true; });
+    gg.selectAll('path').data(g.vals.filter((a) => a.v < lo)).join('path').attr('d', d3.symbol(d3.symbolTriangle, 60)()).attr('transform', `translate(${x(lo)},15) rotate(-90)`)
+      .style('fill', 'var(--cds-chart-status-critical)').on('mousemove', (ev, a) => MT.tipAt(tip, el, ev, o.tip(a, g))).on('mouseleave', () => { tip.hidden = true; });
+  });
+  row.append('text').attr('x', (g) => cx(g.max) + 10).attr('y', 19).text(o.end)
+    .each(function (g) { const t = this, lim = W - cx(g.max) - 14; while (t.getComputedTextLength() > lim && t.textContent.length > 6) t.textContent = t.textContent.slice(0, -2) + '…'; });
+  return has;
+}
+function rangeGroups(rows, valf) {
+  return d3.groups(rows, bkey).map(([k, rs]) => { const vals = rs.filter((r) => valf(r) !== null && valf(r) !== undefined).map((r) => ({ v: valf(r), it: r }));
+    return { k, model: rs[0].model, rows: rs, vals, min: vals.length ? d3.min(vals, (a) => a.v) : null, max: vals.length ? d3.max(vals, (a) => a.v) : null, best: vals.length ? vals.reduce((a, b) => (b.v > a.v ? b : a)) : null }; });
+}
+function pickBar(el, pick, setPick, extra) {
+  const btns = document.createElement('div'); btns.className = 'mt-bgroups';
+  const all = document.createElement('button'); all.type = 'button'; all.className = 'mt-btn'; all.textContent = 'All models'; all.setAttribute('aria-pressed', String(!pick)); all.onclick = () => setPick(''); btns.appendChild(all);
+  for (const [lab, val] of extra || []) { const b = document.createElement('button'); b.type = 'button'; b.className = 'mt-btn'; b.textContent = lab; b.setAttribute('aria-pressed', String(pick === val)); b.onclick = () => setPick(pick === val ? '' : val); btns.appendChild(b); }
+  el.appendChild(btns);
+}
+function cfgSetup(c) { return [c.engine === 'Basalt-Ampere' ? c.version : c.engine + ' ' + c.version, c.drafter !== 'none' ? c.drafter : '', c.spec !== '8' && c.spec !== '-' ? 'spec ' + c.spec : '', c.kv !== 'int8' && c.kv !== '-' ? c.kv + ' KV' : '', c.budget !== 2048 && c.budget !== '-' ? 'budget ' + c.budget : '', c.effort !== 'low' && c.effort !== '-' ? 'effort ' + c.effort : '', c.answer_temp === 0 ? 'answer temp 0' : '', c.context + 'K', c.production ? 'Production' : ''].filter(Boolean).join(' · '); }
+const openCfg = (c) => { MT.picked.add(c.config); MT.open.add(c.config); if (window.openTab) window.openTab('configs'); dash.draw('cmp'); dash.draw('cfgt'); };
+function hbars(el, rows, valf, labf, tipf, maxN, unit, colorf, endf, clickf) {
+  el.replaceChildren(); const top = rows.slice(0, maxN);
+  const W = el.clientWidth || 600, bh = 20, m = { l: 10, r: 46, t: 4, b: 4 };
+  const svg = d3.select(el).append('svg').attr('role', 'img').attr('aria-label', 'Ranked bars');
+  const endTxt = (p) => (endf ? endf(p) : valf(p) + unit); m.r = Math.min(Math.ceil(textW(svg, top.map(endTxt))) + 14, W * 0.45);
+  const labs = svg.append('g').selectAll('text').data(top).join('text').text(labf).attr('y', (p, i) => m.t + i * bh + 14);
+  let lw = 0; labs.each(function () { lw = Math.max(lw, this.getComputedTextLength()); }); lw = Math.min(lw + 8, W - m.r - 80, W * 0.55);
+  labs.attr('x', lw - 6).attr('text-anchor', 'end').each(function (p) { const t = this; while (t.getComputedTextLength() > lw - 8 && t.textContent.length > 4) t.textContent = t.textContent.slice(0, -2) + '…'; });
+  const H = m.t + top.length * bh + m.b; svg.attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+  const x = d3.scaleLinear().domain([0, d3.max(top, valf) || 1]).range([lw, W - m.r]);
+  const tip = document.createElement('div'); tip.className = 'mt-tip'; tip.hidden = true; el.appendChild(tip);
+  svg.append('g').selectAll('rect').data(top).join('rect').attr('x', lw).attr('y', (p, i) => m.t + i * bh + 3).attr('height', bh - 6)
+    .attr('width', (p) => Math.max(1, x(valf(p)) - lw)).style('fill', colorf || (() => dash.colors[0])).attr('rx', 2)
+    .style('cursor', clickf ? 'pointer' : null).on('click', (ev, p) => { if (clickf) clickf(p); })
+    .on('mousemove', (ev, p) => MT.tipAt(tip, el, ev, tipf(p))).on('mouseleave', () => { tip.hidden = true; });
+  svg.append('g').selectAll('text').data(top).join('text').attr('x', (p) => x(valf(p)) + 4).attr('y', (p, i) => m.t + i * bh + 14).text(endTxt);
+}
+dash.draw('topbars', (el) => { const d = dash.data('cfg'); if (d.status !== 'ok') { el.textContent = d.status === 'error' ? 'This chart could not load.' : '—'; return; }
+  const pal = MT.palette(MT.allModels());
+  const rows = d.data.filter((c) => c.five !== null).sort((a, b) => b.five - a.five || (b.write_tps || 0) - (a.write_tps || 0));
+  if (!rows.length) { el.textContent = 'No set-up in the selection has all five sets.'; return; }
+  hbars(el, rows, (c) => c.five, cfgLabel, (c) => [cfgLabel(c), `5 sets: ${c.five}/145 · with alerts ${c.six ?? '–'}/157`, `41: ${c.s_41} · ai-parts ${c.s_aiparts} · gemini40 ${c.s_gemini40} · followup ${c.s_followup} · general ${c.s_general}`, `write ${c.write_tps ?? '–'} tok/s · ${c.avg_s ?? '–'} s per question · ${c.runs} runs`], 15, '', (c) => pal.get(c.model)); });
+dash.draw('benchbars', (el) => { const d = dash.data('benchf'); el.replaceChildren(); if (d.status !== 'ok') { el.textContent = d.status === 'error' ? 'This chart could not load.' : '—'; return; }
+  const f = dash.params().bmetric || 'tg_conv', pick = dash.params().bgroup || '', unit = f.startsWith('acc') ? ' %' : '';
+  const pal = MT.palette(MT.allModels());
+  const groups = rangeGroups(d.data, (r) => r[f]);
+  const has = groups.filter((g) => g.vals.length).sort((a, b) => b.max - a.max), none = groups.filter((g) => !g.vals.length);
+  if (!has.length) { el.textContent = 'No benchmark rows with this measure in the selection.'; return; }
+  const lab = (b) => [b.model, b.variant !== 'stock' ? b.variant : '', b.quant, b.engine === 'Basalt-Ampere' ? b.version : b.engine + ' ' + b.version, b.drafter, b.method.includes('community') ? 'community' : ''].filter(Boolean).join(' · ');
+  const setup = (b) => [b.engine === 'Basalt-Ampere' ? b.version : b.engine + ' ' + b.version, b.drafter, b.method.includes('community') ? 'community' : ''].filter(Boolean).join(' · ');
+  const setPick = (k) => dash.setParams({ bgroup: k });
+  pickBar(el, pick, setPick);
+  rangeChart(el, { groups, pick, onPick: setPick, lo: 0, hi: d3.max(has, (g) => g.max) || 1, fmt: (v) => v + unit, aria: 'Range of benchmark results per model',
+    end: (g) => (g.min === g.max ? `${g.max}` : `${g.min} – ${g.max}`) + unit + (g.vals.length > 1 ? ` · best ${setup(g.best.it)}` : ''),
+    tip: (a, g) => [lab(a.it), `${a.it.when} · ${a.it.method}`, `${a.v}${unit}` + (a === g.best ? ' (best of this model)' : ''), 'click: show all benchmarks of this model'] });
+  if (none.length) { const n = document.createElement('p'); n.className = 'mt-note'; n.textContent = 'No data for this measure: ' + none.map((g) => g.k).join(', ') + '. Pick another measure to see them.'; el.appendChild(n); }
+  const pg = groups.find((g) => g.k === pick);
+  if (pg) {
+    const h = document.createElement('h3'); h.className = 'mt-subhead'; h.textContent = `All ${pg.rows.length} benchmarks of ${pg.k}` + (pg.vals.length < pg.rows.length ? ` (${pg.vals.length} with this measure)` : ''); el.appendChild(h);
+    const eb = document.createElement('button'); eb.type = 'button'; eb.className = 'mt-btn mt-primary'; eb.textContent = `⤓ Export all ${pg.rows.length} benchmarks of this model (.md)`;
+    eb.onclick = () => showExport(pg.rows, pg.k); el.appendChild(eb);
+    const box = document.createElement('div'); el.appendChild(box);
+    const rows = pg.vals.map((a) => a.it).sort((a, b) => b[f] - a[f]);
+    if (rows.length) hbars(box, rows, (b) => b[f], setup, (b) => [lab(b), `${b.when} · ${b.method}`, `16K ${b.pp16k ?? '–'} · 64K ${b.pp64k ?? '–'} · 22K ${b.pp22k ?? '–'} tok/s prompt`, `conv ${b.tg_conv ?? '–'} · struct ${b.tg_struct ?? '–'} · prose ${b.tg_prose ?? '–'} tok/s writing`, `accept ${b.acc_conv ?? '–'} / ${b.acc_struct ?? '–'} / ${b.acc_prose ?? '–'} %`], 60, unit, () => pal.get(pg.model) || dash.colors[0]);
+    else box.textContent = 'None of its benchmarks has this measure; pick another measure.';
+  }
+});
+dash.draw('failbars', (el) => { const d = dash.data('failq'); if (d.status !== 'ok') { el.textContent = d.status === 'error' ? 'This chart could not load.' : '—'; return; }
+  const rows = d.data.slice().sort((a, b) => b.fails - a.fails || b.fail_pct - a.fail_pct);
+  if (!rows.length) { el.textContent = 'No failed questions in the selection.'; return; }
+  hbars(el, rows, (q) => q.fails, (q) => `${q.test} (${q.set})`, (q) => [`${q.test} (${q.set}): failed ${q.fails} of ${q.runs} runs (${q.fail_pct} %)`, 'with: ' + q.models.slice(0, 160)], 20, '', () => 'var(--cds-chart-status-critical)', (q) => `${q.fails} of ${q.runs} (${q.fail_pct} %)`); });
+</script>
+
+</div>
+<footer style="font: 13px/1.5 system-ui, sans-serif; color: #8a8a93; padding: 12px 18px 24px; text-align: center">
+© 2026 SVWebo · results, data and text under <a style="color: inherit" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (credit with a link) · data and page: <a style="color: inherit" href="https://github.com/SVWebo/local-llm-gpu-tests">github.com/SVWebo/local-llm-gpu-tests</a> · updated <span id="upd"></span> · charts by <a style="color: inherit" href="https://d3js.org">d3</a> (ISC)
+</footer>
+<script>document.getElementById('upd').textContent = "2026-12-28";</script>
+<script>dash._start({ runs: 'data/runs.json', tests: 'data/tests.json', bench: 'data/bench.json' }, {"gpu": "", "engine": "", "version": "", "model": "", "variant": "", "quant": "", "drafter": "", "context": "", "prod": "", "q": "", "yset": "five", "bmetric": "tg_conv", "bgroup": "", "tset": "41", "tfrom": "", "tto": "", "ogroup": "", "tgroup": ""});</script>
+</body>
+</html>
