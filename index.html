@@ -160,6 +160,8 @@ window.dash = (() => {
 .mt-bgroups { margin: var(--cds-gap-xs) 0; }
 .mt-tl { position: relative; }
 .mt-export:not(:empty) { margin-top: var(--cds-gap-md); padding: var(--cds-pad-lg); background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); }
+.mt .mt-cfgnote { margin: var(--cds-gap-sm) 0; padding: var(--cds-pad-sm) var(--cds-pad-md); border: 1px solid var(--mt-acc); border-left-width: 4px; border-radius: var(--cds-radius); background: var(--mt-acc-bg); font-size: var(--cds-font-size-caption); max-width: 120ch; white-space: normal; overflow-wrap: anywhere; }
+.mt .mt-cfgnote ul { margin: 4px 0; padding-left: 1.3em; } .mt .mt-cfgnote li { margin: 2px 0; } .mt .mt-cfgnote code { font-size: 0.95em; }
 .mt-export textarea { width: 100%; box-sizing: border-box; height: 22em; font: 12px/1.45 ui-monospace, Consolas, monospace; color: var(--color-fg); background: var(--color-bg); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: 8px; }
 .mt-export .mt-xbar, .mt .mt-detail-in .mt-xbar { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: center; margin: var(--cds-gap-sm) 0; }
 .mt .mt-detail-in > .mt-xbar { margin-top: 0; }
@@ -667,8 +669,10 @@ function detailRow(tbody, tr, r) {
   const eb = document.createElement('button'); eb.type = 'button'; eb.className = 'mt-btn mt-primary'; eb.textContent = '⤓ Export this set-up (.md)';
   eb.setAttribute('aria-label', 'Export the settings of this set-up with its built-in benchmark results'); eb.onclick = (ev) => { ev.stopPropagation(); exportCfg(r); };
   const en = document.createElement('span'); en.className = 'mt-note'; en.textContent = 'Settings, model link, commands and the built-in benchmark results (not the private test scores).';
-  bar.append(eb, en); const sc = document.createElement('div'); sc.className = 'mt-detail-scroll'; sc.appendChild(t);
-  inner.append(bar, sc, cap);
+  bar.append(eb); let cb = null;
+  if (r.engine === 'Basalt-Ampere') { const b0 = cfgBench(r); cb = cfgButton(b0, r); if (cb) bar.append(cb.btn); }
+  bar.append(en); const sc = document.createElement('div'); sc.className = 'mt-detail-scroll'; sc.appendChild(t);
+  inner.append(bar); if (cb) inner.append(cb.box); inner.append(sc, cap);
   if (MT.exp && MT.exp.config === r.config) { const ex = document.createElement('div'); ex.className = 'mt-export'; renderExport(ex, MT.exp); inner.appendChild(ex); }
   inner.onclick = (ev) => ev.stopPropagation();
   td.appendChild(inner);
@@ -860,6 +864,10 @@ function timeScatter(el, pts, st, pickKey) {
 const MSRC = {
   'Qwen4-35B-A3B|stock|Q4_K_S': { links: ['https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF'], pack: 'Qwen4-35B-A3B-GSQ-RCO-Q4_K_S-MTP-DFlash2.basalt', how: 'GSQ-RCO Q4_K_S GGUF converted to a .basalt pack' },
   'Qwen4-35B-A3B|stock|NVFP4': { links: ['https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt'], pack: 'Qwen4-35B-A3B-NVFP4.basalt', how: 'ready-made NVFP4 .basalt pack (commit e986e975), no conversion' },
+  'Qwen4-35B-A3B|official Basalt pack|NVFP4': { links: ['https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt'], pack: 'Qwen4-35B-A3B-NVFP4.basalt', how: 'ready-made NVFP4 .basalt pack (commit e986e975), no conversion', ready: true },
+  'Qwen4-35B-A3B|stock + opencode LoRA|NVFP4': { links: ['https://huggingface.co/jesdga/Qwen4-35B-A3B-Basalt', 'https://huggingface.co/harness-hub/Qwen4-35B-A3B-opencode-adapted'], pack: 'Qwen4-35B-A3B-NVFP4.basalt', lora: 'lora-opencode-bf16/adapter_model.safetensors',
+    how: 'ready-made NVFP4 .basalt pack (commit e986e975) with the harness-hub opencode PEFT adapter merged at start (--lora). Basalt reads the adapter only after two changes: tensor names without "language_model." and F32 converted to BF16 (Basalt-Ampere issue #153); adapter_config.json beside it', ready: true },
+  'Qwen4-35B-A3B|Swift|UD-Q8_K_XL': { links: ['https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GGUF'], pack: 'Swift-Qwen4-35B-A3B-Q8_K_XL-DFlash2.basalt', how: 'Swift Q8_K_XL GGUF (commit 13978aa0) converted to a .basalt pack with the DFlash2 drafter attached (no MTP head)' },
   'Qwen4-35B-A3B|stock|IQ3_XXS': { links: ['https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF'], pack: 'Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-DFlash2.basalt', how: 'GSQ-RCO IQ3_XXS GGUF converted to a .basalt pack' },
   'Qwen4-35B-A3B|stock|UD-Q8_K_XL': { links: ['https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF'], pack: 'Qwen4-35B-A3B-UD-Q8_K_XL-MTP-DFlash2.basalt', how: 'Unsloth UD-Q8_K_XL GGUF converted to a .basalt pack' },
   'Qwen4-35B-A3B|Unbound v2.0|Q4_K_S': { links: ['https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF'], pack: 'Qwen4-35B-A3B-Unbound-Q4_K_S-MTP-DFlash2.basalt', how: 'Unbound v2.0 Q4_K_S GGUF converted to a .basalt pack' },
@@ -910,7 +918,7 @@ function benchCmd(b) {
   if (b.method.includes('community')) return `basalt-bench ${m} --community`;
   if (b.model.startsWith('Mistral')) return `basalt-bench ${m} -p 16384,65536 -t conv,struct,prose --seed 1`;
   const d = String(b.drafter).split(' ')[0];
-  return `basalt-bench ${m} -p 16384,65536 -t conv,struct,prose --seed 1 -- --ple-io ram --kv int8 --drafter ${d} --spec ${b.spec || 8}`;
+  return `basalt-bench ${m} -p 16384,65536 -t conv,struct,prose --seed 1 -- --ple-io ram --kv int8 --drafter ${d} --spec ${b.spec || 8}${msrc(b).lora ? ' --lora /m/' + msrc(b).lora : ''}`;
 }
 function serveCmd(b, c) {
   if (b.engine !== 'Basalt-Ampere') return '';
@@ -920,10 +928,10 @@ function serveCmd(b, c) {
     if (c.effort && c.effort !== '-') f.push(`--reasoning-effort ${c.effort}`); if (c.budget && c.budget !== '-') f.push(`--reasoning-budget-tokens ${c.budget}`);
     f.push('--thinking-temperature 0.7'); if (c.kv && c.kv !== '-' && c.kv !== 'fp8') f.push(`--kv ${c.kv}`);
     const d = String(c.drafter).split(' ')[0]; if (!b.model.startsWith('Mistral') && d && d !== 'none') f.push(`--drafter ${d}`); if (/^\d+$/.test(String(c.spec))) f.push(`--spec ${c.spec}`);
-    return f.join(' '); }
+    if (msrc(b).lora) f.push(`--lora /m/${msrc(b).lora}`); return f.join(' '); }
   if (b.model.startsWith('Mistral')) return `basalt serve ${pk} --host 0.0.0.0 --port 8085 --max-context 131072 --reasoning-effort low --reasoning-budget-tokens 2048 --thinking-temperature 0.7 --kv int8 --spec 8`;
   const d = String(b.drafter).split(' ')[0];
-  return `basalt serve ${pk} --host 0.0.0.0 --port 8085 --max-context 131072 --ple-io ram --reasoning-effort low --reasoning-budget-tokens 2048 --thinking-temperature 0.7 --kv int8 --drafter ${d} --spec ${b.spec || 8}`;
+  return `basalt serve ${pk} --host 0.0.0.0 --port 8085 --max-context 131072 --ple-io ram --reasoning-effort low --reasoning-budget-tokens 2048 --thinking-temperature 0.7 --kv int8 --drafter ${d} --spec ${b.spec || 8}${msrc(b).lora ? ' --lora /m/' + msrc(b).lora : ''}`;
 }
 const yv = (v) => (v === null || v === undefined || v === '' ? 'null' : typeof v === 'number' ? String(v) : JSON.stringify(String(v)));
 const RES = [['pp16k', 'prompt_16k_tok_s', 'Prompt reading, 16K tokens', 'tok/s'], ['pp64k', 'prompt_64k_tok_s', 'Prompt reading, 64K tokens', 'tok/s'], ['pp22k', 'prompt_22k_tok_s', 'Prompt reading, 22K tokens (second run)', 'tok/s'],
@@ -981,6 +989,9 @@ function exportMd(rows, c) {
   return y.join('\n') + t.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 }
 function showExport(rows, title) { MT.exp = { rows, title }; dash.draw('export'); requestAnimationFrame(() => { const e = [...document.querySelectorAll('[data-draw="export"]')].find((x) => x.offsetParent); if (e) e.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }); }
+function cfgBench(c) { const d1 = (v) => String(v).split(' ')[0], bd = dash.data('bench');
+  const m = bd.status === 'ok' ? bd.data.find((b) => b.engine === c.engine && b.version === c.version && b.model === c.model && b.variant === c.variant && b.quant === c.quant && d1(b.drafter) === d1(c.drafter)) : null;
+  return m || { engine: c.engine, version: c.version, model: c.model, variant: c.variant, quant: c.quant, drafter: c.drafter, spec: c.spec, method: 'basalt-bench' }; }
 function exportCfg(c) {
   const bd = dash.data('bench'); const d1 = (v) => String(v).split(' ')[0];
   const rows = bd.status === 'ok' ? bd.data.filter((b) => b.engine === c.engine && b.version === c.version && b.model === c.model && b.variant === c.variant && b.quant === c.quant && d1(b.drafter) === d1(c.drafter) && (!/^\d+$/.test(String(b.spec)) || String(b.spec) === String(c.spec))) : [];
@@ -1005,6 +1016,80 @@ function renderExport(el, x) {
     if (navigator.clipboard) navigator.clipboard.writeText(md).then(done, fb); else fb(); };
   cl.onclick = () => { const wasCfg = !!x.config; MT.exp = null; if (wasCfg) dash.draw('cfgt'); dash.draw('export'); };
   bar.append(dl, cp, cl, st); el.append(h, p, bar, ta);
+  if (!x.config && x.rows[0] && x.rows[0].engine === 'Basalt-Ampere') { const cb = cfgButton(x.rows[0], null); if (cb) { bar.insertBefore(cb.btn, cp); el.insertBefore(cb.box, ta); } }
+}
+// ---- Basalt config: a basalt_config.json (version 2; keys are flag names without dashes) for a Basalt-Ampere set-up,
+// made from the same serve command the set-up export shows. Server-wide keys go in "server", the rest in the model entry.
+const CFG_SERVER = ['host', 'port', 'thinking-temperature'];
+const CFG_CHECKED = 'v0.11.0-ampere.4'; // the engine version every generated file was checked with (config check, doctor, basalt-bench --print-command)
+const cfgEsc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+function flagsOf(text) { // "--max-context 131072 --ple-io ram --spec 8" -> { 'max-context': 131072, 'ple-io': 'ram', spec: 8 }
+  const out = {}, t = String(text || '').trim().split(/\s+/).filter(Boolean);
+  for (let i = 0; i < t.length; i++) { if (!/^--[a-z]/.test(t[i])) continue; const k = t[i].slice(2), v = t[i + 1];
+    if (v === undefined || /^--[a-z]/.test(v)) { out[k] = true; continue; } i++;
+    out[k] = k === 'gpu' ? String(v) : /^-?\d+$/.test(v) ? Number(v) : /^-?\d+\.\d+$/.test(v) ? Number(v) : v; }
+  return out;
+}
+function cfgInfo(b, c) {
+  const sc = serveCmd(b, c); if (!sc) return null;
+  const f = flagsOf(sc.replace(/^basalt serve \S+/, '')), src = msrc(b);
+  const entry = { model: 'packs/' + (src.pack || 'YOUR-PACK.basalt'), alias: b.model, gpu: '0' }, server = {};
+  for (const [k, v] of Object.entries(f)) (CFG_SERVER.includes(k) ? server : entry)[k] = v;
+  if (typeof entry.lora === 'string') entry.lora = entry.lora.replace(/^\/m\//, 'packs/');
+  server.host = '127.0.0.1'; // safe default: a file never holds the API key, so it never serves the network by itself
+  const ver = (c || b).version, temp = c && typeof c.answer_temp === 'number' ? c.answer_temp : 0.2;
+  const slug = [b.model, b.variant !== 'stock' ? b.variant : '', b.quant, ver, String((c || b).drafter).split(' ')[0], /^\d+$/.test(String((c || b).spec)) && (String((c || b).spec) !== '8' || b.model.startsWith('Mistral')) ? 'spec' + (c || b).spec : '', // Mistral's default spec is 4, so its 8 is named
+    c && c.kv !== 'int8' && c.kv !== '-' ? c.kv : '', c && c.budget !== 2048 && c.budget !== '-' ? 'budget' + c.budget : '', c && c.effort !== 'low' && c.effort !== '-' ? c.effort : '', c && c.answer_temp === 0 ? 'temp0' : '', c ? c.context + 'K' : ''].filter(Boolean).join('_').replace(/[^A-Za-z0-9._-]+/g, '-');
+  return { cfg: { version: 2, models: [entry], server }, f, pack: src.pack, ver, temp, fname: `basalt_config_${slug}.json`.slice(0, 110) };
+}
+function cfgJson(b, c) {
+  const k = cfgInfo(b, c); if (!k) return null;
+  const today = new Date().toISOString().slice(0, 10), page = 'https://svwebo.github.io/local-llm-gpu-tests/';
+  const set = (c ? cfgLabel(c) : `${b.model} ${b.quant} ${b.version} ${b.drafter}`);
+  const lines = [
+    `// Basalt config for one tested set-up on an ${(c || b).gpu || GPU_MAIN}: ${set}.`,
+    `// Exported ${today} from ${page} (CC BY 4.0, credit: SVWebo, local-llm-gpu-tests).`,
+    `// Check:   bin/basalt config check ${k.fname} --json   (reads the file as the server does)`,
+    `//          bin/basalt doctor --config ${k.fname}       (driver, GPU, cuBLAS, model path, port)`,
+    `// Start:   bin/basalt serve --config ${k.fname}`,
+    `// Measure: bin/basalt-bench --config ${k.fname} -p 16384,65536 -t conv,struct,prose --seed 1   (the benchmark of these tests)`,
+    '// On Windows: .\\bin\\basalt.exe and .\\bin\\basalt-bench.exe from PowerShell.',
+    '// Basalt allows these // comment lines; other JSON tools (jq, Python) do not: delete them first if you use one.',
+    `// 1. "model": ${k.pack ? `the pack file of these tests, ${k.pack}, in a folder packs next to this file. Change the path if yours is elsewhere` : 'the pack file of these tests was not recorded: put the path to your own pack'} (relative to this file).`,
+    k.cfg.models[0].lora ? `//     "lora": the adapter of these tests in packs/${k.cfg.models[0].lora.replace(/^packs\//, '')}; Basalt reads a PEFT export only after renaming and BF16 (see the set-up export).` : '',
+    `// 2. From the tested set-up: ${Object.entries(k.f).filter(([n]) => !['host', 'port', 'lora'].includes(n)).map(([n, v]) => n + ' ' + v).join(', ')}.`,
+    `// 3. Engine: the set-up ran on Basalt-Ampere ${k.ver}. This file was checked with ${CFG_CHECKED}; an older version may not read`,
+    '//    a config file or some of its keys: there, start the server with the command in the set-up export (.md) instead.',
+    `// 4. Not in the file: the answer temperature (${k.temp}) was set in each request; Basalt has no config key for it.`,
+    '// 5. Same GPU is not the same machine: host RAM, CPU, driver and power limit change what fits and how fast it runs.',
+    k.f['max-context'] > 65536 ? `//    If ${k.f['max-context']} tokens of context do not fit your card, set "max-context": 65536.` : '',
+    '// 6. The server listens on 127.0.0.1 only. To serve the network (or from Docker) add --host 0.0.0.0 and --api-key KEY',
+    '//    on the command line: Basalt refuses the key in a file, and the command line wins over the file. Docker example:',
+    `//    docker run -d --runtime nvidia -e NVIDIA_VISIBLE_DEVICES=all -p ${k.cfg.server.port}:${k.cfg.server.port} -v .:/w:ro -v ./cache:/data --entrypoint basalt \\`,
+    `//      basalt-ampere:${k.ver} serve --config /w/${k.fname} --host 0.0.0.0 --api-key KEY`,
+    '// All keys: docs/configuration/index.md in the Basalt-Ampere repository.',
+  ].filter(Boolean);
+  return { text: lines.join('\n') + '\n' + JSON.stringify(k.cfg, null, 2) + '\n', k };
+}
+// The colored button plus the notice it opens after a download; null for engines without a config file.
+function cfgButton(b, c) {
+  const j = cfgJson(b, c); if (!j) return null; const k = j.k;
+  const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mt-btn mt-primary'; btn.textContent = '⤓ Download Basalt config';
+  btn.setAttribute('aria-label', 'Download a basalt_config.json with the engine settings of this set-up');
+  const box = document.createElement('div'); box.className = 'mt-cfgnote'; box.setAttribute('role', 'status'); box.hidden = true;
+  btn.onclick = (ev) => { ev.stopPropagation();
+    try { const u = URL.createObjectURL(new Blob([j.text], { type: 'application/json' })); const a = document.createElement('a'); a.href = u; a.download = k.fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
+    catch (e) { box.innerHTML = '<b>Download is blocked here.</b> Use the set-up export (.md) instead: it has the same settings as a serve command.'; box.hidden = false; return; }
+    box.innerHTML = `<b>Saved ${cfgEsc(k.fname)}.</b> Before you start Basalt with it:<ul>`
+      + `<li><code>"model"</code>: ${k.pack ? `put the pack <code>${cfgEsc(k.pack)}</code> in a folder <code>packs</code> next to the file, or change the path` : 'the pack file was not recorded: put the path to your own pack'}.</li>`
+      + `<li>The set-up ran on Basalt-Ampere ${cfgEsc(k.ver)}; the file was checked with ${CFG_CHECKED}. An older version may not read a config file: use the serve command in the set-up export (.md) there.</li>`
+      + `<li>The answer temperature (${cfgEsc(k.temp)}) was set in each request: Basalt has no config key for it.</li>`
+      + '<li>Same GPU is not the same machine: your RAM, CPU, driver and power limit change what fits and how fast it runs.</li>'
+      + `<li>Check it with <code>bin/basalt config check ${cfgEsc(k.fname)} --json</code> and <code>bin/basalt doctor --config ${cfgEsc(k.fname)}</code>, then start with <code>bin/basalt serve --config ${cfgEsc(k.fname)}</code>. On Windows use <code>.\\bin\\basalt.exe</code>.</li>`
+      + '<li>It listens on 127.0.0.1 only. To serve the network or run it in Docker, add <code>--host 0.0.0.0 --api-key KEY</code> on the command line (Basalt refuses the key in a file).</li>'
+      + '<li>The file starts with <code>//</code> comment lines, which Basalt allows; delete them before reading the file with other JSON tools.</li></ul>The file says the same in its comments.';
+    box.hidden = false; };
+  return { btn, box };
 }
 dash.draw('export', (el) => { el.replaceChildren(); const x = MT.exp; if (!x || !x.rows.length || x.config) return; renderExport(el, x); });
 // Widest of these texts as the chart draws them, so end labels always get room.
@@ -1112,7 +1197,7 @@ dash.draw('failbars', (el) => { const d = dash.data('failq'); if (d.status !== '
 <footer style="font: 13px/1.5 system-ui, sans-serif; color: #8a8a93; padding: 12px 18px 24px; text-align: center">
 © 2026 SVWebo · results, data and text under <a style="color: inherit" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (credit with a link) · data and page: <a style="color: inherit" href="https://github.com/SVWebo/local-llm-gpu-tests">github.com/SVWebo/local-llm-gpu-tests</a> · updated <span id="upd"></span> · charts by <a style="color: inherit" href="https://d3js.org">d3</a> (ISC)
 </footer>
-<script>document.getElementById('upd').textContent = "2026-12-28";</script>
+<script>document.getElementById('upd').textContent = "2026-12-29";</script>
 <script>dash._start({ runs: 'data/runs.json', tests: 'data/tests.json', bench: 'data/bench.json' }, {"gpu": "", "engine": "", "version": "", "model": "", "variant": "", "quant": "", "drafter": "", "context": "", "prod": "", "q": "", "yset": "five", "bmetric": "tg_conv", "bgroup": "", "tset": "41", "tfrom": "", "tto": "", "ogroup": "", "tgroup": ""});</script>
 </body>
 </html>
