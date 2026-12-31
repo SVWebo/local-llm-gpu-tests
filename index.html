@@ -142,6 +142,8 @@ window.dash = (() => {
 .mt .mt-bad { color: var(--color-bad); }
 .mt .mt-ok { color: var(--color-ok); }
 .mt .mt-note { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: var(--cds-gap-xs) 0 0; }
+.mt-bctl { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cds-gap-xs) var(--cds-gap-lg); }
+.mt-bctl label { display: flex; align-items: center; gap: var(--cds-gap-xs); }
 .mt details { margin-top: var(--cds-gap-lg); }
 .mt tr.mt-open > td { background: var(--color-panel); }
 .mt tr.mt-detail > td { background: var(--color-panel); padding: 0; white-space: normal; }
@@ -307,8 +309,12 @@ window.dash = (() => {
   <section id="speed" data-section hidden>
     <div class="mt-card" data-embeddable id="card-bench">
       <h2>Speed benchmarks</h2>
-      <label class="mt-note">Measure <select class="dash-select" id="bmetric" aria-label="Benchmark measure">
+      <div class="mt-bctl">
+        <label class="mt-note">Measure <select class="dash-select" id="bmetric" aria-label="Benchmark measure">
         <option value="tg_conv">writing, conversation (tok/s)</option><option value="tg_struct">writing, structured (tok/s)</option><option value="tg_prose">writing, prose (tok/s)</option><option value="pp16k">prompt reading, 16K (tok/s)</option><option value="pp64k">prompt reading, 64K (tok/s)</option><option value="pp22k">prompt reading, 22K (llama.cpp era, tok/s)</option><option value="acc_conv">draft acceptance, conversation (%)</option></select></label>
+        <label class="mt-note">Engine <select class="dash-select" data-draw="b-engine" data-source="bench" aria-label="Benchmark engine"></select></label>
+        <label class="mt-note">Version <select class="dash-select" data-draw="b-version" data-source="bench" aria-label="Benchmark engine version"></select></label>
+      </div>
       <div class="mt-chart" data-draw="benchbars" data-source="benchf" style="min-height:240px"></div>
       <p class="mt-note">One row per model and quant: the line runs from its lowest to its highest result for the chosen measure, each dot is one benchmark run (all engines, versions and drafters), the ring marks the best. Click a row to list all its benchmarks below and show only them in the table; click it again (or "All models") to go back. basalt-bench rows use <code>-p 16384,65536 -t conv,struct,prose</code> at production flags (single cold runs; "--community" rows use the community flags). llama.cpp-era rows are a 22,289-token prompt, second run, and are not directly comparable.</p>
     </div>
@@ -540,18 +546,31 @@ dash.calc('failq', { inputs: ['runsf', 'tests'], title: 'Failed questions', desc
 
 <script>
 // Filters, tabs and sorting (listeners only; the drawings below do the writing).
-function optDraw(name, field, srcs) {
+function optDraw(name, field, srcs, narrowBy) {
+  // narrowBy: list only the values of rows that match that filter (Version shows the versions of the chosen Engine)
   dash.draw(name, (sel) => {
-    const vals = new Set();
-    for (const s of srcs) { const d = dash.data(s); if (d.status === 'ok') d.data.forEach((r) => { if (r[field] !== undefined && r[field] !== null && r[field] !== '' && r[field] !== '-') vals.add(String(r[field])); }); }
-    const all = [...vals].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const p = dash.params(); const vals = new Set();
+    for (const s of srcs) { const d = dash.data(s); if (d.status === 'ok') d.data.forEach((r) => {
+      if (narrowBy && p[narrowBy] && String(r[narrowBy]) !== String(p[narrowBy])) return;
+      if (r[field] !== undefined && r[field] !== null && r[field] !== '' && r[field] !== '-') vals.add(String(r[field])); }); }
+    // a branch head (built from a commit, not a release) is newer than the releases: list it after them
+    const hd = (v) => (field === 'version' && /^[\w-]+ head /.test(v) ? 1 : 0);
+    const all = [...vals].sort((a, b) => hd(a) - hd(b) || a.localeCompare(b, undefined, { numeric: true }));
     sel.replaceChildren(new Option('All', ''), ...all.map((v) => new Option(field === 'context' ? v + 'K' : v, v)));
-    sel.value = String(dash.params()[field] ?? '');
-    sel.onchange = () => dash.setParams({ [field]: sel.value || null });
+    sel.value = String(p[field] ?? '');
+    sel.onchange = () => {
+      const o = { [field]: sel.value || null };
+      if (field === 'engine' && sel.value && p.version) {
+        const has = srcs.some((s) => { const d = dash.data(s); return d.status === 'ok' && d.data.some((r) => String(r.engine) === sel.value && String(r.version) === String(p.version)); });
+        if (!has) o.version = null;
+      }
+      dash.setParams(o);
+    };
   });
 }
-optDraw('f-gpu', 'gpu', ['runs', 'bench']); optDraw('f-engine', 'engine', ['runs', 'bench']); optDraw('f-version', 'version', ['runs', 'bench']); optDraw('f-model', 'model', ['runs', 'bench']);
+optDraw('f-gpu', 'gpu', ['runs', 'bench']); optDraw('f-engine', 'engine', ['runs', 'bench']); optDraw('f-version', 'version', ['runs', 'bench'], 'engine'); optDraw('f-model', 'model', ['runs', 'bench']);
 optDraw('f-variant', 'variant', ['runs', 'bench']); optDraw('f-quant', 'quant', ['runs', 'bench']); optDraw('f-drafter', 'drafter', ['runs']); optDraw('f-context', 'context', ['runs']);
+optDraw('b-engine', 'engine', ['bench']); optDraw('b-version', 'version', ['bench'], 'engine');
 document.querySelectorAll('#f-q').forEach((el) => { let t; el.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => dash.setParams({ q: el.value.trim() || null }), 250); }); });
 document.querySelectorAll('#f-prod').forEach((el) => el.addEventListener('change', () => dash.setParams({ prod: el.value || null })));
 document.querySelectorAll('#yset').forEach((el) => el.addEventListener('change', () => dash.setParams({ yset: el.value })));
