@@ -698,7 +698,8 @@ function menuRender(m) {
     const head = document.createElement('button'); head.type = 'button'; head.className = 'mt-vhead'; head.textContent = title; head.setAttribute('role', 'menuitem'); head.setAttribute('aria-haspopup', 'menu'); head.setAttribute('aria-expanded', 'false');
     if (hot) head.style.color = 'var(--mt-acc)';
     const sub = document.createElement('div'); sub.className = 'mt-vsub'; sub.setAttribute('role', 'menu'); sub.append(...items); g.append(head, sub);
-    g.addEventListener('mouseenter', () => { if (HOVER.matches) head.setAttribute('aria-expanded', 'true'); }); // hover opens it through CSS
+    g.addEventListener('mouseenter', () => { if (!HOVER.matches) return; // hover opens it through CSS: close any group a click or key left open
+      g.parentElement.querySelectorAll(':scope > .mt-vgrp.open').forEach((x) => { if (x !== g) menuGroup(x, false); }); head.setAttribute('aria-expanded', 'true'); });
     g.addEventListener('mouseleave', () => head.setAttribute('aria-expanded', String(g.classList.contains('open'))));
     return g; };
   if (!m.isV) { menuWidth(m, opts.map((o) => o.text)); pop.replaceChildren(...opts.map((o) => item(o.value, o.text))); btn.textContent = (opts.find((o) => o.value === cur) || opts[0] || { text: '' }).text; return; }
