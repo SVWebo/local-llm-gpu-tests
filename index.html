@@ -610,7 +610,7 @@ dash.calc('benchft', { inputs: ['benchf'], title: 'Benchmarks in the table', des
 // of one set-up in the same batch show the best run for the chosen measure. Warm-up runs are listed with their batch but never counted.
 const BGROUPS = new Map(); // row id -> { kind, count, runs }
 const BNUM = ['pp16k', 'pp64k', 'pp22k', 'tg_conv', 'tg_struct', 'tg_prose', 'acc_conv', 'acc_struct', 'acc_prose'];
-const isWarm = (b) => /;\s*warm-up\b/.test(b.method), isAB = (b) => /;\s*A\/B\b/.test(b.method);
+const isWarm = (b) => /;\s*warm-up\b/.test(b.method), isAB = (b) => /(?:;\s*|\()A\/B\b/.test(b.method); // the label stands after a semicolon or in brackets
 const noLabels = (m) => m.split(/;\s*/).filter((p) => !/^(A\/B|warm-up)\b/.test(p)).join('; ');
 const median = (v) => { const s = v.filter((x) => x !== null && x !== undefined).sort((a, b) => a - b), h = s.length >> 1; return !s.length ? null : s.length % 2 ? s[h] : Math.round((s[h - 1] + s[h]) * 5) / 10; };
 function benchGroups(rows, measure) {
