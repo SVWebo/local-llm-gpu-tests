@@ -612,13 +612,16 @@ const BGROUPS = new Map(); // row id -> { kind, count, runs }
 const BNUM = ['pp16k', 'pp64k', 'pp22k', 'tg_conv', 'tg_struct', 'tg_prose', 'acc_conv', 'acc_struct', 'acc_prose'];
 const isWarm = (b) => /;\s*warm-up\b/.test(b.method), isAB = (b) => /(?:;\s*|\()A\/B\b/.test(b.method); // the label stands after a semicolon or in brackets
 const noLabels = (m) => m.split(/;\s*/).filter((p) => !/^(A\/B|warm-up)\b/.test(p)).join('; ');
-const median = (v) => { const s = v.filter((x) => x !== null && x !== undefined).sort((a, b) => a - b), h = s.length >> 1; return !s.length ? null : s.length % 2 ? s[h] : Math.round((s[h - 1] + s[h]) * 5) / 10; };
+const median = (v) => { const s = v.filter((x) => x !== null && x !== undefined).sort((a, b) => a - b), h = s.length >> 1; return !s.length ? null : s.length % 2 ? s[h] : Number(((s[h - 1] + s[h]) / 2).toFixed(4)); }; // the exact middle, without the rounding noise of 0.1 + 0.2
 function benchGroups(rows, measure) {
   BGROUPS.clear();
   const same = (b) => ['batch', 'when', 'gpu', 'engine', 'version', 'model', 'variant', 'quant', 'drafter', 'spec'].map((f) => b[f]).join('|'), groups = new Map(), out = [];
   for (const b of rows) if (!isWarm(b)) { const k = b.batch ? same(b) + '|' + b.method : b.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
-  const big = [...groups.values()].filter((g) => g.length > 1), warm = new Map();
-  for (const b of rows) if (isWarm(b)) { const g = b.batch && big.find((x) => same(x[0]) === same(b) && noLabels(x[0].method) === noLabels(b.method)); if (g) warm.set(g, [...(warm.get(g) || []), b]); else out.push(b); }
+  const warm = new Map();
+  const warmFor = (b) => { // the repeats this warm-up belongs to: the same settings, or the only set-up of its kind in the batch
+    const near = [...groups.values()].filter((g) => g[0].batch === b.batch && same(g[0]) === same(b)), g = near.find((x) => noLabels(x[0].method) === noLabels(b.method)) || (near.length === 1 ? near[0] : null);
+    return g && g.length > 1 ? g : null; };
+  for (const b of rows) if (isWarm(b)) { const g = b.batch && warmFor(b); if (g) warm.set(g, [...(warm.get(g) || []), b]); else out.push(b); }
   for (const [k, g] of groups) {
     if (g.length === 1) { out.push(g[0]); continue; }
     const ab = isAB(g[0]), id = 'g:' + k, score = (b) => [b[measure] ?? -1, b.pp16k ?? -1], row = { ...g.reduce((a, b) => { const x = score(a), y = score(b); return y[0] > x[0] || y[0] === x[0] && y[1] > x[1] ? b : a; }), id };
