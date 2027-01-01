@@ -816,7 +816,7 @@ let mtFitT = 0;
 const mtFitSoon = () => { cancelAnimationFrame(mtFitT); mtFitT = requestAnimationFrame(fitTables); };
 window.addEventListener('resize', mtFitSoon);
 // Charts size their labels by measuring text: measure again once the page's own font has loaded (it swaps in after the first drawing).
-if (document.fonts) document.fonts.ready.then(() => window.dispatchEvent(new Event('resize')));
+if (document.fonts) document.fonts.ready.then(() => { MENUS.forEach((m) => { m.sig = null; menuRender(m); }); window.dispatchEvent(new Event('resize')); }); // menus and charts measured again in the loaded font
 document.addEventListener('scroll', mtFitSoon, { capture: true, passive: true });
 document.querySelectorAll('.mt-tab').forEach((b) => b.addEventListener('click', mtFitSoon));
 setTimeout(fitTables, 300);
