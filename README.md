@@ -2,7 +2,7 @@
 
 **Live page: https://svwebo.github.io/local-llm-gpu-tests/**
 
-Quality and speed results for local LLMs on home GPUs, now an **NVIDIA RTX 3060 12 GB** and an **Intel Arc A770 16 GB**, measured with an agentic tool-calling test suite. More GPUs are added as they are tested. The page has search, filters (GPU, engine, version grouped by release line, model, variant, quantization, drafter, context), a History choice (every engine version of a set-up, the newest two, or only the newest; older versions are grey), sortable tables, charts, a side-by-side comparison of set-ups with all their runs, and a time line you can zoom.
+Quality and speed results for local LLMs on home GPUs, now an **NVIDIA RTX 3060 12 GB** and an **Intel Arc A770 16 GB**, measured with an agentic tool-calling test suite. More GPUs are added as they are tested. The page has search, filters (GPU, engine, version grouped by release line, model, variant, quantization, drafter, context), a History choice (every engine version of a set-up, the newest two, or only the newest; older versions are grey), sortable tables (wide ones move with Shift + mouse wheel, or the arrow, Page Up/Down and Home/End keys under the mouse), charts (click a set-up in Top set-ups, or pick it with Tab and Enter, to open it in the comparison), a side-by-side comparison of set-ups with all their runs, and a time line you can zoom.
 
 ## Hardware and software
 

@@ -62,7 +62,7 @@ window.dash = (() => {
   let rt = 0;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(redrawAll, 150); });
   return {
-    colors: ['#4e9af1', '#f2a93b', '#e8607a', '#4cc38a', '#a983f0', '#46c6d6', '#d9c84a', '#f07c4f', '#8fb3ff', '#c98a5a', '#7fd1b9'],
+    colors: Array.from({ length: 11 }, (_, i) => `var(--mt-c${i})`) /* theme variables set by the page: light mode uses darker shades */,
     data, calc(id, o) { calcs[id] = o; },
     draw(name, fn) { if (typeof fn === 'function') draws.set(name, fn); runDraw(name); },
     onData(fn) { onDataFns.push(fn); try { fn(); } catch (e) { console.error(e); } },
@@ -212,6 +212,11 @@ window.dash = (() => {
 .mt .mt-vgrp > button::after { content: "\203A"; color: var(--color-fg-muted); }
 .mt .mt-vsub { display: none; }
 .mt .mt-vgrp.open > .mt-vsub { display: block; padding-left: 12px; } /* tapped open: the releases below their main version */
+:root, .mt-dark { --mt-c0: #4e9af1; --mt-c1: #f2a93b; --mt-c2: #e8607a; --mt-c3: #4cc38a; --mt-c4: #a983f0; --mt-c5: #46c6d6; --mt-c6: #d9c84a; --mt-c7: #f07c4f; --mt-c8: #8fb3ff; --mt-c9: #c98a5a; --mt-c10: #7fd1b9; } /* model colours of the public page's charts; :root too, for tips outside the page */
+.mt-light { --mt-c0: #2f72c9; --mt-c1: #a8690a; --mt-c2: #c2344f; --mt-c3: #23865a; --mt-c4: #7d4fd6; --mt-c5: #167f8f; --mt-c6: #86750f; --mt-c7: #b84a1c; --mt-c8: #4f62d1; --mt-c9: #9a5a2a; --mt-c10: #2a8570; } /* the same hues, dark enough (4:1 or more) for the light background */
+.mt-dark { --mt-q0: #4e9af1; --mt-q1: #4cc38a; --mt-q2: #a983f0; --mt-q3: #46c6d6; --mt-q4: #d9c84a; --mt-q5: #e8607a; --mt-q6: #8fb3ff; --mt-q7: #7fd1b9; --mt-q8: #c98a5a; }
+.mt-light { --mt-q0: #2f72c9; --mt-q1: #23865a; --mt-q2: #7d4fd6; --mt-q3: #167f8f; --mt-q4: #86750f; --mt-q5: #c2344f; --mt-q6: #4f62d1; --mt-q7: #2a8570; --mt-q8: #9a5a2a; } /* the same hues, dark enough to stand out on the light background */
+@media not all and (hover: hover) and (pointer: fine) { .mt .mt-vpop { max-height: min(70vh, 34em); overflow-y: auto; } } /* touch: groups open inside the menu, so a long one scrolls instead of running off the window */
 @media (hover: hover) and (pointer: fine) { /* with a mouse the releases open beside their main version on hover */
   .mt .mt-vgrp:hover > .mt-vsub, .mt .mt-vgrp.open > .mt-vsub { display: block; position: absolute; left: calc(100% - 2px); top: -5px; padding: 4px; min-width: 14em;
     background: var(--cds-surface-popover); border: 1px solid var(--mt-acc); border-radius: var(--cds-radius); box-shadow: var(--cds-shadow-popover); }
@@ -1445,7 +1450,7 @@ const quantKey = (c) => (c.variant && c.variant !== 'stock' ? c.variant + ' · '
 dash.draw('topbars', (el) => { const d = dash.data('cfg'); if (d.status !== 'ok') { el.textContent = d.status === 'error' ? 'This chart could not load.' : '—'; return; }
   const rows = d.data.filter((c) => c.five !== null).sort((a, b) => b.five - a.five || (b.write_tps || 0) - (a.write_tps || 0));
   if (!rows.length) { el.textContent = 'No set-up in the selection has all five sets.'; return; }
-  const top = rows.slice(0, 15), pal = ['#4e9af1', '#4cc38a', '#a983f0', '#46c6d6', '#d9c84a', '#e8607a', '#8fb3ff', '#7fd1b9', '#c98a5a']; // no orange: that is the page's accent
+  const top = rows.slice(0, 15), pal = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => `var(--mt-q${i})`); // theme colours, no orange: that is the page's accent
   const keys = [...new Set(top.map(quantKey))], col = new Map(keys.map((k, i) => [k, pal[i % pal.length]]));
   rankDots(el, { rows: top, maxN: 15, keys: [...col], aria: 'Top set-ups by five-set score', val: (c) => c.five, lab: (c) => cfgLabel(c),
     lo: (t) => Math.max(0, Math.floor((d3.min(t, (c) => c.five) - 4) / 5) * 5), hi: 145,
