@@ -163,6 +163,11 @@ window.dash = (() => {
 .mt tr.mt-detail th { position: static; }
 .mt tr.mt-detail td { white-space: nowrap; }
 .mt .mt-runsbtn { all: unset; cursor: pointer; padding: 1px 7px; border: 1px solid var(--mt-acc); border-radius: var(--cds-radius); background-color: var(--mt-acc-bg); color: var(--mt-acc); font-weight: var(--cds-font-weight-medium, 500); }
+/* repeated runs in one row: two more sheets show below it */
+.mt tr.mt-stack > td { cursor: pointer; padding-bottom: 11px; --mt-sheet: linear-gradient(color-mix(in srgb, var(--color-fg-muted) 55%, transparent) 0 0); --mt-l1: 0px; --mt-l2: 0px;
+  background-image: var(--mt-sheet), var(--mt-sheet) !important; background-repeat: no-repeat !important; background-size: 100% 1px !important; background-position: var(--mt-l1) calc(100% - 5px), var(--mt-l2) calc(100% - 1px) !important; }
+.mt tr.mt-stack > td:first-child { --mt-l1: 5px; --mt-l2: 10px; }
+.mt tr.mt-sub > td { background: var(--color-panel); } .mt tr.mt-sub > td:nth-child(2) { padding-left: 1.6em; } .mt tr.mt-warm > td { color: var(--color-fg-muted); }
 .mt .mt-runsbtn:focus-visible { outline: 2px solid var(--color-fg); }
 .mt input.mt-cb { width: 16px; height: 16px; cursor: pointer; accent-color: var(--color-ok); }
 .mt-cmp { margin-bottom: var(--cds-gap-md); }
@@ -360,9 +365,9 @@ window.dash = (() => {
       <p class="mt-note">One row per model and quant: the line runs from its lowest to its highest result for the chosen measure, each dot is one benchmark run (all engines, versions and drafters), the ring marks the best. Click a row to list all its benchmarks below and show only them in the table; click it again (or "All models") to go back. basalt-bench rows use <code>-p 16384,65536 -t conv,struct,prose</code> at production flags (single cold runs; "--community" rows use the community flags). llama.cpp-era rows are a 22,289-token prompt, second run, and are not directly comparable.</p>
     </div>
     <div class="mt-export" data-draw="export" aria-live="polite"></div>
-    <p class="mt-count" style="margin-top:var(--cds-gap-md)"><span data-draw="bench-count">—</span> benchmark rows.</p>
+    <p class="mt-count" style="margin-top:var(--cds-gap-md)"><span data-draw="bench-count">—</span> rows, <span data-draw="bench-runs">—</span> benchmark runs. A row that looks like a stack of pages holds repeated runs: click it to see them all. An A/B batch shows the median of each column, other repeats show their best run for the chosen measure. Warm-up runs are listed but not counted in either.</p>
     <div class="mt-twrap">
-      <table id="bench-table" data-source="benchft" data-row-key="id">
+      <table id="bench-table" data-source="benchgt" data-row-key="id">
         <thead><tr>
           <th>Export</th>
           <th data-field="when" data-sort="bencht"><button type="button">Date</button></th>
@@ -500,7 +505,7 @@ window.MT = {
       if (opt && opt.after) opt.after(tbody, tr, r);
     }
   },
-  open: new Set(), picked: new Set(),
+  open: new Set(), bopen: new Set(), picked: new Set(),
   palette(models) { const m = new Map(); models.forEach((x, i) => m.set(x, dash.colors[i % dash.colors.length])); return m; },
   allModels() { const r = dash.data('runs'); return r.status === 'ok' ? [...new Set(r.data.map((x) => x.model))].sort() : []; },
   tipAt(tip, box, ev, html) { tip.hidden = false; tip.replaceChildren(); for (const line of html) { const dv = document.createElement('div'); dv.textContent = line; tip.appendChild(dv); }
@@ -601,6 +606,29 @@ const GPU_MAIN = 'RTX 3060 12 GB';
 const bkey = (b) => [b.model, b.variant !== 'stock' ? b.variant : '', b.quant, b.gpu && b.gpu !== GPU_MAIN ? b.gpu : ''].filter(Boolean).join(' · ');
 dash.calc('benchft', { inputs: ['benchf'], title: 'Benchmarks in the table', description: 'The benchmarks in the selection, only those of the model picked in the range chart when one is picked.',
   fn: (benchf) => { const g = dash.params().bgroup || ''; return g ? benchf.filter((b) => bkey(b) === g) : benchf; } });
+// The table shows one row per batch of repeated runs (data files keep every run). An A/B batch shows the median of each column; other repeats
+// of one set-up in the same batch show the best run for the chosen measure. Warm-up runs are listed with their batch but never counted.
+const BGROUPS = new Map(); // row id -> { kind, count, runs }
+const BNUM = ['pp16k', 'pp64k', 'pp22k', 'tg_conv', 'tg_struct', 'tg_prose', 'acc_conv', 'acc_struct', 'acc_prose'];
+const isWarm = (b) => /;\s*warm-up\b/.test(b.method), isAB = (b) => /;\s*A\/B\b/.test(b.method);
+const noLabels = (m) => m.split(/;\s*/).filter((p) => !/^(A\/B|warm-up)\b/.test(p)).join('; ');
+const median = (v) => { const s = v.filter((x) => x !== null && x !== undefined).sort((a, b) => a - b), h = s.length >> 1; return !s.length ? null : s.length % 2 ? s[h] : Math.round((s[h - 1] + s[h]) * 5) / 10; };
+function benchGroups(rows, measure) {
+  BGROUPS.clear();
+  const same = (b) => ['batch', 'when', 'gpu', 'engine', 'version', 'model', 'variant', 'quant', 'drafter', 'spec'].map((f) => b[f]).join('|'), groups = new Map(), out = [];
+  for (const b of rows) if (!isWarm(b)) { const k = b.batch ? same(b) + '|' + b.method : b.id; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(b); }
+  const big = [...groups.values()].filter((g) => g.length > 1), warm = new Map();
+  for (const b of rows) if (isWarm(b)) { const g = b.batch && big.find((x) => same(x[0]) === same(b) && noLabels(x[0].method) === noLabels(b.method)); if (g) warm.set(g, [...(warm.get(g) || []), b]); else out.push(b); }
+  for (const [k, g] of groups) {
+    if (g.length === 1) { out.push(g[0]); continue; }
+    const ab = isAB(g[0]), id = 'g:' + k, score = (b) => [b[measure] ?? -1, b.pp16k ?? -1], row = { ...g.reduce((a, b) => { const x = score(a), y = score(b); return y[0] > x[0] || y[0] === x[0] && y[1] > x[1] ? b : a; }), id };
+    if (ab) for (const f of BNUM) row[f] = median(g.map((b) => b[f]));
+    const w = warm.get(g) || []; BGROUPS.set(id, { kind: ab ? 'median' : 'best', count: `${g.length} runs${w.length ? ' + warm-up' : ''}`, runs: [...w, ...g] }); out.push(row);
+  }
+  return out;
+}
+dash.calc('benchgt', { inputs: ['benchft'], title: 'Benchmarks in the table, repeats grouped', description: 'One row per A/B batch (median) or per batch of repeats (best run for the chosen measure).',
+  fn: (benchft) => benchGroups(benchft, dash.params().bmetric || 'tg_conv') });
 dash.calc('failq', { inputs: ['runsf', 'tests'], title: 'Failed questions', description: 'Per question: in how many of the selected runs with per-question data it failed, with which models, and the check that failed most often.',
   fn: (runsf, tests) => {
     const sel = new Map(runsf.filter((r) => r.source === 'test history').map((r) => [r.run, r]));
@@ -835,7 +863,7 @@ val('best-five', 'best', 'five'); val('best-five-name', 'best', 'five_name'); va
 val('k-runs', 'kpis', 'runs', (v) => v.toLocaleString('en')); val('k-q', 'kpis', 'questions', (v) => v.toLocaleString('en')); val('k-cfg', 'kpis', 'setups');
 val('k-models', 'kpis', 'models'); val('k-pass', 'kpis', 'pass_pct', (v) => v + ' %'); val('k-dnr', 'kpis', 'didnt');
 function cnt(name, src) { dash.draw(name, (el) => { const d = dash.data(src); el.textContent = d.status === 'ok' && Array.isArray(d.data) ? d.data.length.toLocaleString('en') : '—'; }); }
-cnt('cfg-count', 'cfg'); cnt('bench-count', 'benchft'); cnt('failq-count', 'failq');
+cnt('cfg-count', 'cfg'); cnt('bench-count', 'benchgt'); cnt('bench-runs', 'benchft'); cnt('failq-count', 'failq');
 dash.draw('span', (el) => { const d = dash.data('runs'); if (d.status !== 'ok') { el.textContent = '—'; return; } const w = d.data.map((r) => r.when).sort(); el.textContent = w[0].slice(0, 10) + ' to ' + w[w.length - 1].slice(0, 10); });
 dash.draw('runs-count', (el) => { const d = dash.data('runsf'); el.textContent = d.status === 'ok' ? d.data.length.toLocaleString('en') : '—'; });
 
@@ -911,11 +939,27 @@ dash.draw('cmp', (el) => {
   const p = document.createElement('p'); p.className = 'mt-note'; p.textContent = 'Each cell is the average, with every run in brackets where there is more than one. The best value in each row is green. "✕ Remove" above a set-up takes it out of the comparison.';
   el.appendChild(p);
 });
-dash.draw('bencht', (tb) => lockAfter(tb, 'bencht', 'benchft', 'id', [
-  { f: 'when' }, { f: 'method' }, { f: 'gpu' }, { f: 'engine' }, { f: 'version' }, { f: 'model' }, { f: 'variant' }, { f: 'quant' }, { f: 'drafter' },
-  { f: 'pp16k', n: 1 }, { f: 'pp64k', n: 1 }, { f: 'pp22k', n: 1 }, { f: 'tg_conv', n: 1 }, { f: 'tg_struct', n: 1 }, { f: 'tg_prose', n: 1 }, { f: 'acc_conv', n: 1 }, { f: 'acc_struct', n: 1 }, { f: 'acc_prose', n: 1 }], {
-  before: (tr, r) => { const td = tr.insertCell(); const b = document.createElement('button'); b.type = 'button'; b.className = 'mt-runsbtn'; b.textContent = '⤓ .md';
-    b.setAttribute('aria-label', `Export the set-up and results of this benchmark (${r.model} ${r.quant} ${r.version})`); b.onclick = () => showExport([r], `${r.model} ${r.quant} ${r.version} ${r.drafter}`); td.appendChild(b); } }));
+// Speed benchmarks table. A grouped row opens into its runs, in the same columns.
+const BCOLS = [
+  { f: 'when' }, { f: 'method', node: (td, v, r) => { const g = BGROUPS.get(r.id); if (!g) return; const open = MT.bopen.has(r.id), bt = document.createElement('button'); bt.type = 'button'; bt.className = 'mt-runsbtn';
+    bt.textContent = `${open ? '▾' : '▸'} ${g.count}, ${g.kind}`; bt.setAttribute('aria-expanded', String(open)); bt.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} the runs behind this row: ${g.count}, ${g.kind}`);
+    bt.onclick = (ev) => { ev.stopPropagation(); toggleBench(r.id); }; td.append(' ', bt); } },
+  { f: 'gpu' }, { f: 'engine' }, { f: 'version' }, { f: 'model' }, { f: 'variant' }, { f: 'quant' }, { f: 'drafter' },
+  { f: 'pp16k', n: 1 }, { f: 'pp64k', n: 1 }, { f: 'pp22k', n: 1 }, { f: 'tg_conv', n: 1 }, { f: 'tg_struct', n: 1 }, { f: 'tg_prose', n: 1 }, { f: 'acc_conv', n: 1 }, { f: 'acc_struct', n: 1 }, { f: 'acc_prose', n: 1 }];
+function toggleBench(id) {
+  MT.bopen.has(id) ? MT.bopen.delete(id) : MT.bopen.add(id); dash.draw('bencht');
+  const tr = [...document.querySelectorAll('#bench-table tbody tr.mt-stack')].find((x) => x.dataset.key === encodeURIComponent(id)), b = tr && tr.querySelector('button[aria-expanded]'); if (b) b.focus({ preventScroll: true });
+}
+function benchExport(tr, r) {
+  const g = BGROUPS.get(r.id), rows = g ? g.runs.filter((x) => !isWarm(x)) : [r], td = tr.insertCell(), b = document.createElement('button'); b.type = 'button'; b.className = 'mt-runsbtn'; b.textContent = '⤓ .md';
+  b.setAttribute('aria-label', `Export the set-up and results of ${g ? `these ${rows.length} benchmarks` : 'this benchmark'} (${r.model} ${r.quant} ${r.version})`);
+  b.onclick = (ev) => { ev.stopPropagation(); showExport(rows, `${r.model} ${r.quant} ${r.version} ${r.drafter}`); }; td.appendChild(b);
+}
+dash.draw('bencht', (tb) => lockAfter(tb, 'bencht', 'benchgt', 'id', BCOLS, {
+  before: (tr, r) => { const g = BGROUPS.get(r.id); if (g) { tr.classList.add('mt-stack'); tr.onclick = () => { if (!String(window.getSelection())) toggleBench(r.id); }; } benchExport(tr, r); },
+  after: (tbody, tr, r) => { const g = BGROUPS.get(r.id); if (!g || !MT.bopen.has(r.id)) return; tr.classList.add('mt-open');
+    for (const x of g.runs) { const sr = tbody.insertRow(); sr.className = 'mt-sub' + (isWarm(x) ? ' mt-warm' : '') + (r.hist ? ' mt-hist' : ''); sr.dataset.key = encodeURIComponent(x.id); benchExport(sr, x);
+      for (const c of BCOLS) { const td = sr.insertCell(); td.textContent = MT.fmt(x[c.f], c.d); if (c.n) td.className = 'n'; } } } }));
 dash.draw('failqt', (tb) => lockAfter(tb, 'failqt', 'failq', 'test', [
   { f: 'test' }, { f: 'set' }, { f: 'runs', n: 1 }, { f: 'fails', n: 1 }, { f: 'fail_pct', n: 1 }, { f: 'models', wrap: 1 }]));
 dash.draw('runst', (tb) => lockAfter(tb, 'runst', 'runsf', 'run', [

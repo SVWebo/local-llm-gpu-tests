@@ -16,7 +16,7 @@ Quality and speed results for local LLMs on home GPUs, now an **NVIDIA RTX 3060 
 ## What is measured
 
 - **Quality:** an agent answers home-network security questions. It looks things up with tools (connection history, alerts, device lists) and must answer with facts, a verdict and what to do. Each question has fixed checks; a question passes only when every check passes. The sets: 41 standard questions, 12 alerts, 24 single AI steps (ai-parts), 40 harder questions (gemini40), 5 follow-ups and 35 general questions. The test questions are never changed to make a model pass.
-- **Speed:** writing speed (tok/s) and seconds per AI call, from the agent's own call log during the tests, plus `basalt-bench` runs (prefill at 16K/64K, writing speed and draft acceptance on conversation, structured and prose prompts).
+- **Speed:** writing speed (tok/s) and seconds per AI call, from the agent's own call log during the tests, plus `basalt-bench` runs (prefill at 16K/64K, writing speed and draft acceptance on conversation, structured and prose prompts). The table shows repeated runs of one batch as one row that looks like a stack of pages: an A/B batch as the median of each column, other repeats as their best run. Click it to see every run.
 - **Failures:** which questions fail most often, and set-ups that did not run at all (with the reason).
 
 **Export a set-up:** on Compare set-ups, click a set-up row and use "⤓ Export this set-up"; on Speed benchmarks, use the ⤓ .md button on a table row (or "Export all benchmarks of this model" after clicking a model). You get a Markdown file with a YAML block: the hardware, the model download link and how the model file was made, the engine version with its release link, the set-up's settings, the docker command that starts that engine's server (Basalt-Ampere, llama.cpp or Betelgeuse) with exactly those settings, and the built-in benchmark command and results where there are any. Read it as a how-to, or give it to a coding agent (Claude Code, opencode and others) to rebuild the set-up and run the same benchmark. The private test scores are not exported.
@@ -30,7 +30,7 @@ Question names are replaced by neutral codes per set (core41-07, g40-12, …), b
 | `index.html` | The page (plain HTML and JavaScript, no build step) |
 | `data/runs.json` | One row per test run: set-up, set, score, speed |
 | `data/tests.json` | One row per question per run (from 2026-12-16) |
-| `data/bench.json` | One row per benchmark run |
+| `data/bench.json` | One row per benchmark run; `batch` is the same number for runs of one test batch |
 | `LICENSE` | CC BY 4.0 (see below) |
 | `vendor/d3.v7.9.0.min.js` | [d3](https://d3js.org) v7.9.0 for the charts (ISC licence, see `vendor/LICENSE-d3.txt`) |
 | `fonts/` | [Geist and Geist Mono](https://github.com/vercel/geist-font), the page's fonts (SIL Open Font License 1.1, see `fonts/OFL.txt`) |
