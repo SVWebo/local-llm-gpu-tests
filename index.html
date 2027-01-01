@@ -183,6 +183,7 @@ window.dash = (() => {
 .mt-zbar button { padding: 2px 9px; }
 /* Charts keep the normal arrow everywhere: a hand cursor hides where the tip points. */
 .mt-chart svg, .mt-chart svg * { cursor: default !important; }
+.mt-chart svg [role=button]:focus-visible { outline: 2px solid var(--mt-acc); outline-offset: 1px; }
 .mt-cmp table { width: auto; }
 .mt-cmp th { position: static; white-space: normal; max-width: 16em; padding: 6px 8px; vertical-align: bottom; }
 .mt-cmp td.mt-best { font-weight: var(--cds-font-weight-medium); color: var(--color-ok); }
@@ -508,7 +509,13 @@ window.MT = {
 function vMajor(r) { const m = r.engine === 'Basalt-Ampere' && /^v(\d+\.\d+)/.exec(String(r.version || '')); return m ? m[1] : null; }
 // History: the versions of one set-up ranked newest first (0 = the version with the newest run); ties by version number.
 const famRun = (r) => [r.gpu, r.engine, r.model, r.variant, r.quant, r.drafter, r.spec, r.kv, r.budget, r.effort, r.answer_temp, r.context].join('|');
-const famBench = (b) => [b.gpu, b.engine, b.model, b.variant, b.quant, b.drafter, b.spec, b.method].join('|');
+// The method without its notes: build hashes, PR builds, A/B labels and warm-up marks drop out, and remarks in brackets too;
+// real settings stay ("basalt-bench; --pool-workers 8" and "basalt-bench --community" remain their own set-ups).
+function methodKey(m) {
+  return String(m || '').split(/;\s*/).filter((p) => p && !/^(A\/B\b|warm-up\b|\+ PR #|[0-9a-f]{7,}\b)/i.test(p))
+    .map((p) => p.replace(/\s*\([^)]*\)/g, '').trim()).filter(Boolean).sort().join('; ');
+}
+const famBench = (b) => [b.gpu, b.engine, b.model, b.variant, b.quant, b.drafter, b.spec, methodKey(b.method)].join('|');
 const HIST_MAX = { '': Infinity, prev: 1, latest: 0 };
 function histRank(rows, famf) {
   const last = new Map();
@@ -686,7 +693,7 @@ function menuRender(m) {
   const { sel, btn, pop } = m, cur = sel.value, opts = [...sel.options];
   const item = (v, text) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(v === cur)); b.dataset.v = v; b.textContent = text; return b; };
   const group = (title, items, hot) => { const g = document.createElement('div'); g.className = 'mt-vgrp';
-    const head = document.createElement('button'); head.type = 'button'; head.className = 'mt-vhead'; head.textContent = title; head.setAttribute('aria-haspopup', 'menu'); head.setAttribute('aria-expanded', 'false');
+    const head = document.createElement('button'); head.type = 'button'; head.className = 'mt-vhead'; head.textContent = title; head.setAttribute('role', 'menuitem'); head.setAttribute('aria-haspopup', 'menu'); head.setAttribute('aria-expanded', 'false');
     if (hot) head.style.color = 'var(--mt-acc)';
     const sub = document.createElement('div'); sub.className = 'mt-vsub'; sub.setAttribute('role', 'menu'); sub.append(...items); g.append(head, sub); return g; };
   if (!m.isV) { menuWidth(m, opts.map((o) => o.text)); pop.replaceChildren(...opts.map((o) => item(o.value, o.text))); btn.textContent = (opts.find((o) => o.value === cur) || opts[0] || { text: '' }).text; return; }
@@ -1339,7 +1346,7 @@ function rangeChart(el, o) {
   const pal = MT.palette(MT.allModels()), col = (g) => pal.get(g.model) || dash.colors[0];
   const has = o.groups.filter((g) => g.vals.length).sort((a, b) => b.best.v - a.best.v);
   const W = el.clientWidth || 600, rh = 30, m = { t: 6, r: 190, b: 26 }; const H = m.t + has.length * rh + m.b;
-  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', o.aria);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'group').attr('aria-label', o.aria);
   m.r = Math.max(120, Math.min(Math.ceil(textW(svg, has.map(o.end))) + 18, W * 0.42));
   const labs = svg.append('g').selectAll('text').data(has).join('text').text((g) => `${g.k} (${g.vals.length})`).attr('y', (g, i) => m.t + i * rh + 19)
     .style('font-weight', (g) => g.k === o.pick ? 'var(--cds-font-weight-medium)' : null);
@@ -1382,7 +1389,7 @@ const openCfg = (c) => { MT.picked.add(c.config); MT.open.add(c.config); if (win
 function hbars(el, rows, valf, labf, tipf, maxN, unit, colorf, endf, clickf) {
   el.replaceChildren(); const top = rows.slice(0, maxN);
   const W = el.clientWidth || 600, bh = 20, m = { l: 10, r: 46, t: 4, b: 4 };
-  const svg = d3.select(el).append('svg').attr('role', 'img').attr('aria-label', 'Ranked bars');
+  const svg = d3.select(el).append('svg').attr('role', clickf ? 'group' : 'img').attr('aria-label', 'Ranked bars');
   const endTxt = (p) => (endf ? endf(p) : valf(p) + unit); m.r = Math.min(Math.ceil(textW(svg, top.map(endTxt))) + 14, W * 0.45);
   const labs = svg.append('g').selectAll('text').data(top).join('text').text(labf).attr('y', (p, i) => m.t + i * bh + 14);
   let lw = 0; labs.each(function () { lw = Math.max(lw, this.getComputedTextLength()); }); lw = Math.min(lw + 8, W - m.r - 80, W * 0.55);
@@ -1393,6 +1400,8 @@ function hbars(el, rows, valf, labf, tipf, maxN, unit, colorf, endf, clickf) {
   svg.append('g').selectAll('rect').data(top).join('rect').attr('x', lw).attr('y', (p, i) => m.t + i * bh + 3).attr('height', bh - 6)
     .attr('width', (p) => Math.max(1, x(valf(p)) - lw)).style('fill', colorf || (() => dash.colors[0])).attr('rx', 2)
     .style('cursor', clickf ? 'pointer' : null).on('click', (ev, p) => { if (clickf) clickf(p); })
+    .attr('tabindex', clickf ? 0 : null).attr('role', clickf ? 'button' : null).attr('aria-label', clickf ? (p) => tipf(p).join('. ') : null)
+    .on('keydown', (ev, p) => { if (clickf && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); clickf(p); } })
     .on('mousemove', (ev, p) => MT.tipAt(tip, el, ev, tipf(p))).on('mouseleave', () => { tip.hidden = true; });
   svg.append('g').selectAll('text').data(top).join('text').attr('x', (p) => x(valf(p)) + 4).attr('y', (p, i) => m.t + i * bh + 14).text(endTxt);
 }
@@ -1404,7 +1413,7 @@ function rankDots(el, o) {
     const sw = document.createElement('span'); sw.className = 'mt-sw'; sw.style.background = col; s.append(sw, document.createTextNode(k)); leg.appendChild(s); }
   el.appendChild(leg);
   const W = el.clientWidth || 600, bh = 22, m = { l: 10, r: 46, t: 8, b: 26 };
-  const svg = d3.select(el).append('svg').attr('role', 'img').attr('aria-label', o.aria);
+  const svg = d3.select(el).append('svg').attr('role', 'group').attr('aria-label', o.aria);
   m.r = Math.min(Math.ceil(textW(svg, top.map(o.end))) + 18, W * 0.3);
   const labs = svg.append('g').selectAll('text').data(top).join('text').text(o.lab).attr('y', (p, i) => m.t + i * bh + 15);
   let lw = 0; labs.each(function () { lw = Math.max(lw, this.getComputedTextLength()); }); lw = Math.min(lw + 10, W - m.r - 120, W * 0.5);
@@ -1418,7 +1427,8 @@ function rankDots(el, o) {
   }
   const tip = document.createElement('div'); tip.className = 'mt-tip'; tip.hidden = true; el.appendChild(tip);
   const row = svg.append('g').selectAll('g').data(top).join('g').attr('transform', (p, i) => `translate(0,${m.t + i * bh + 11})`)
-    .style('cursor', 'pointer').on('click', (ev, p) => o.click(p))
+    .style('cursor', 'pointer').attr('tabindex', 0).attr('role', 'button').attr('aria-label', (p) => o.tip(p).join('. ') + '. Open in Compare set-ups')
+    .on('click', (ev, p) => o.click(p)).on('keydown', (ev, p) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); o.click(p); } })
     .on('mousemove', (ev, p) => MT.tipAt(tip, el, ev, o.tip(p))).on('mouseleave', () => { tip.hidden = true; });
   row.append('rect').attr('x', 0).attr('y', -bh / 2).attr('width', W).attr('height', bh).style('fill', 'transparent');
   row.append('line').attr('x1', x(lo)).attr('x2', (p) => x(o.val(p))).style('stroke', (p) => o.color(p)).style('stroke-opacity', 0.35).style('stroke-width', 2);
