@@ -166,6 +166,8 @@ window.dash = (() => {
 /* repeated runs in one row: two more sheets show below it */
 .mt tr.mt-stack > td { cursor: pointer; padding-bottom: 11px; --mt-sheet: linear-gradient(color-mix(in srgb, var(--color-fg-muted) 55%, transparent) 0 0); --mt-l1: 0px; --mt-l2: 0px;
   background-image: var(--mt-sheet), var(--mt-sheet) !important; background-repeat: no-repeat !important; background-size: 100% 1px !important; background-position: var(--mt-l1) calc(100% - 5px), var(--mt-l2) calc(100% - 1px) !important; }
+.mt tbody tr.mt-stack:hover > td.mt-lock { background-image: var(--mt-sheet), var(--mt-sheet), linear-gradient(var(--mt-acc-bg) 0 0) !important; background-size: 100% 1px, 100% 1px, 100% 100% !important;
+  background-position: var(--mt-l1) calc(100% - 5px), var(--mt-l2) calc(100% - 1px), 0 0 !important; } /* the same tint as the cells that scroll */
 .mt tr.mt-stack > td:first-child { --mt-l1: 5px; --mt-l2: 10px; }
 .mt tr.mt-sub > td { background: var(--color-panel); } .mt tr.mt-sub > td:nth-child(2) { padding-left: 1.6em; } .mt tr.mt-warm > td { color: var(--color-fg-muted); }
 .mt .mt-runsbtn:focus-visible { outline: 2px solid var(--color-fg); }
@@ -365,7 +367,7 @@ window.dash = (() => {
       <p class="mt-note">One row per model and quant: the line runs from its lowest to its highest result for the chosen measure, each dot is one benchmark run (all engines, versions and drafters), the ring marks the best. Click a row to list all its benchmarks below and show only them in the table; click it again (or "All models") to go back. basalt-bench rows use <code>-p 16384,65536 -t conv,struct,prose</code> at production flags (single cold runs; "--community" rows use the community flags). llama.cpp-era rows are a 22,289-token prompt, second run, and are not directly comparable.</p>
     </div>
     <div class="mt-export" data-draw="export" aria-live="polite"></div>
-    <p class="mt-count" style="margin-top:var(--cds-gap-md)"><span data-draw="bench-count">—</span> rows, <span data-draw="bench-runs">—</span> benchmark runs. A row that looks like a stack of pages holds repeated runs: click it to see them all. An A/B batch shows the median of each column, other repeats show their best run for the chosen measure. Warm-up runs are listed but not counted in either.</p>
+    <p class="mt-count" style="margin-top:var(--cds-gap-md)"><span data-draw="bench-count">—</span> rows, <span data-draw="bench-runs">—</span> benchmark runs. A row that looks like a stack of pages holds repeated runs: click it to see them all. An A/B batch shows the median of each column, other repeats show their best run for the result the table is sorted by. Warm-up runs are listed but not counted in either.</p>
     <div class="mt-twrap">
       <table id="bench-table" data-source="benchgt" data-row-key="id">
         <thead><tr>
@@ -607,7 +609,7 @@ const bkey = (b) => [b.model, b.variant !== 'stock' ? b.variant : '', b.quant, b
 dash.calc('benchft', { inputs: ['benchf'], title: 'Benchmarks in the table', description: 'The benchmarks in the selection, only those of the model picked in the range chart when one is picked.',
   fn: (benchf) => { const g = dash.params().bgroup || ''; return g ? benchf.filter((b) => bkey(b) === g) : benchf; } });
 // The table shows one row per batch of repeated runs (data files keep every run). An A/B batch shows the median of each column; other repeats
-// of one set-up in the same batch show the best run for the chosen measure. Warm-up runs are listed with their batch but never counted.
+// of one set-up in the same batch show the best run for the result column the table is sorted by, else for the chosen measure. Warm-up runs are listed with their batch but never counted.
 const BGROUPS = new Map(); // row id -> { kind, count, runs }
 const BNUM = ['pp16k', 'pp64k', 'pp22k', 'tg_conv', 'tg_struct', 'tg_prose', 'acc_conv', 'acc_struct', 'acc_prose'];
 const isWarm = (b) => /;\s*warm-up\b/.test(b.method), isAB = (b) => /(?:;\s*|\()A\/B\b/.test(b.method); // the label stands after a semicolon or in brackets
@@ -630,8 +632,8 @@ function benchGroups(rows, measure) {
   }
   return out;
 }
-dash.calc('benchgt', { inputs: ['benchft'], title: 'Benchmarks in the table, repeats grouped', description: 'One row per A/B batch (median) or per batch of repeats (best run for the chosen measure).',
-  fn: (benchft) => benchGroups(benchft, dash.params().bmetric || 'tg_conv') });
+dash.calc('benchgt', { inputs: ['benchft'], title: 'Benchmarks in the table, repeats grouped', description: 'One row per A/B batch (median) or per batch of repeats (best run for the sorted result column, else for the chosen measure).',
+  fn: (benchft) => benchGroups(benchft, BNUM.includes(MT.sort.bencht.f) ? MT.sort.bencht.f : dash.params().bmetric || 'tg_conv') });
 dash.calc('failq', { inputs: ['runsf', 'tests'], title: 'Failed questions', description: 'Per question: in how many of the selected runs with per-question data it failed, with which models, and the check that failed most often.',
   fn: (runsf, tests) => {
     const sel = new Map(runsf.filter((r) => r.source === 'test history').map((r) => [r.run, r]));
@@ -679,7 +681,7 @@ document.querySelectorAll('.mt-tctl button[data-days]').forEach((b) => b.addEven
   document.querySelectorAll('#tfrom').forEach((i) => { i.value = from; }); document.querySelectorAll('#tto').forEach((i) => { i.value = ''; });
   dash.setParams({ tfrom: from || null, tto: null });
 }));
-document.querySelectorAll('#bmetric').forEach((el) => el.addEventListener('change', () => { dash.setParams({ bmetric: el.value }); MT.sort.bencht = { f: el.value, dir: -1 }; dash.draw('bencht'); }));
+document.querySelectorAll('#bmetric').forEach((el) => el.addEventListener('change', () => { MT.sort.bencht = { f: el.value, dir: -1 }; dash.setParams({ bmetric: el.value }); dash.draw('bencht'); }));
 document.querySelectorAll('#f-reset').forEach((el) => el.addEventListener('click', () => {
   dash.resetParams(); document.querySelectorAll('#f-q').forEach((i) => { i.value = ''; }); document.querySelectorAll('#f-prod').forEach((i) => { i.value = ''; });
   document.querySelectorAll('#yset').forEach((i) => { i.value = 'five'; }); document.querySelectorAll('#tset').forEach((i) => { i.value = '41'; }); document.querySelectorAll('#tfrom, #tto').forEach((i) => { i.value = ''; }); document.querySelectorAll('#bmetric').forEach((i) => { i.value = 'tg_conv'; });
@@ -801,6 +803,7 @@ document.querySelectorAll('.mt-tab').forEach((b) => b.addEventListener('click', 
 document.querySelectorAll('th[data-sort]').forEach((th) => th.addEventListener('click', () => {
   const t = th.dataset.sort, f = th.dataset.field, s = MT.sort[t];
   MT.sort[t] = { f, dir: s.f === f ? -s.dir : (['when'].includes(f) ? -1 : (th.classList.contains('n') ? -1 : 1)) };
+  if (t === 'bencht') dash.setParams({}); // the best run of a batch follows the sorted column: group again
   document.querySelectorAll(`th[data-sort="${t}"]`).forEach((h) => h.setAttribute('aria-sort', h.dataset.field === f ? (MT.sort[t].dir > 0 ? 'ascending' : 'descending') : 'none'));
   dash.draw(t);
 }));
