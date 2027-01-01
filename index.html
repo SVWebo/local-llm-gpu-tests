@@ -1447,7 +1447,7 @@ function rankDots(el, o) {
     .on('click', (ev, p) => o.click(p)).on('keydown', (ev, p) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); o.click(p); } })
     .on('mousemove', (ev, p) => MT.tipAt(tip, el, ev, o.tip(p))).on('mouseleave', () => { tip.hidden = true; });
   row.append('rect').attr('x', 0).attr('y', -bh / 2).attr('width', W).attr('height', bh).style('fill', 'transparent');
-  row.append('line').attr('x1', x(lo)).attr('x2', (p) => x(o.val(p))).style('stroke', (p) => o.color(p)).style('stroke-opacity', 0.35).style('stroke-width', 2);
+  row.append('line').attr('x1', x(lo)).attr('x2', (p) => x(o.val(p))).style('stroke', (p) => o.color(p)).style('stroke-width', 8).style('stroke-linecap', 'round').style('opacity', 0.35); // the bar of rangeChart
   row.append('circle').attr('cx', (p) => x(o.val(p))).attr('r', 6).style('fill', (p) => o.color(p));
   row.append('text').attr('x', (p) => x(o.val(p)) + 11).attr('y', 4).text(o.end).style('fill', 'var(--color-fg)');
 }
