@@ -685,7 +685,7 @@ function menuFor(sel) {
 }
 let mtMeasure = null;
 function menuWidth(m, texts) { // as wide as the longest choice, as a select is, so the bar does not jump when a value changes
-  mtMeasure = mtMeasure || document.createElement('canvas').getContext('2d'); mtMeasure.font = getComputedStyle(m.btn).font;
+  mtMeasure = mtMeasure || document.createElement('canvas').getContext('2d'); mtMeasure.font = (() => { const cs = getComputedStyle(m.btn); return cs.font || `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; })(); // some browsers give an empty shorthand
   m.btn.style.minWidth = Math.min(260, Math.ceil(Math.max(0, ...texts.map((t) => mtMeasure.measureText(t).width)) + 40)) + 'px'; // at most 260 px: a long name ends in …
 }
 // Which engine each version belongs to (a version string is unique to one engine in these tests).
@@ -1449,7 +1449,7 @@ dash.draw('topbars', (el) => { const d = dash.data('cfg'); if (d.status !== 'ok'
   const keys = [...new Set(top.map(quantKey))], col = new Map(keys.map((k, i) => [k, pal[i % pal.length]]));
   rankDots(el, { rows: top, maxN: 15, keys: [...col], aria: 'Top set-ups by five-set score', val: (c) => c.five, lab: (c) => cfgLabel(c),
     lo: (t) => Math.max(0, Math.floor((d3.min(t, (c) => c.five) - 4) / 5) * 5), hi: 145,
-    end: (c) => `${c.five}${c.write_tps ? ' · ' + Math.round(c.write_tps) + ' tok/s' : ''}`, color: (c) => col.get(quantKey(c)), click: openCfg,
+    end: (c) => `${c.five}${c.write_tps ? ' · ' + c.write_tps + ' tok/s' : ''}`, color: (c) => col.get(quantKey(c)), click: openCfg,
     tip: (c) => [cfgLabel(c), `5 sets: ${c.five}/145 · with alerts ${c.six ?? '–'}/157`, `41: ${c.s_41} · ai-parts ${c.s_aiparts} · gemini40 ${c.s_gemini40} · followup ${c.s_followup} · general ${c.s_general}`, `write ${c.write_tps ?? '–'} tok/s · ${c.avg_s ?? '–'} s per question · ${c.runs} runs`] }); });
 dash.draw('benchbars', (el) => { const d = dash.data('benchf'); el.replaceChildren(); if (d.status !== 'ok') { el.textContent = d.status === 'error' ? 'This chart could not load.' : '—'; return; }
   const f = dash.params().bmetric || 'tg_conv', pick = dash.params().bgroup || '', unit = f.startsWith('acc') ? ' %' : '';
