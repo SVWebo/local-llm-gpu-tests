@@ -2,7 +2,7 @@
 
 **Live page: https://svwebo.github.io/local-llm-gpu-tests/**
 
-Quality and speed results for local LLMs on home GPUs, now an **NVIDIA RTX 3060 12 GB** and an **Intel Arc A770 16 GB**, measured with an agentic tool-calling test suite. More GPUs are added as they are tested. The page has search, filters (GPU, engine, version, model, variant, quantization, drafter, context), sortable tables, charts, a side-by-side comparison of set-ups with all their runs, and a time line you can zoom.
+Quality and speed results for local LLMs on home GPUs, now an **NVIDIA RTX 3060 12 GB** and an **Intel Arc A770 16 GB**, measured with an agentic tool-calling test suite. More GPUs are added as they are tested. The page has search, filters (GPU, engine, version grouped by release line, model, variant, quantization, drafter, context), a History choice (every engine version of a set-up, the newest two, or only the newest; older versions are grey), sortable tables (wide ones move with Shift + mouse wheel, or the arrow, Page Up/Down and Home/End keys under the mouse), charts (click a set-up in Top set-ups, or pick it with Tab and Enter, to open it in the comparison), a side-by-side comparison of set-ups with all their runs, and a time line you can zoom.
 
 ## Hardware and software
 
@@ -10,7 +10,7 @@ Quality and speed results for local LLMs on home GPUs, now an **NVIDIA RTX 3060 
 |---|---|
 | GPU 1 | NVIDIA RTX 3060 12 GB (sm_86), power limit 170 W; Intel i5-12400, 126 GiB DDR4; Linux, engines in Docker (most of the results) |
 | GPU 2 | Intel Arc A770 16 GB; Intel i7-13700K, 64 GB DDR5; Windows 11, llama.cpp SYCL build |
-| Engines | [Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere) (v0.7.2 to v0.11.0-ampere.4), [llama.cpp](https://github.com/ggml-org/llama.cpp) and forks, Betelgeuse |
+| Engines | [Basalt-Ampere](https://github.com/dunkman/Basalt-Ampere) (v0.7.2 to v0.12.0-ampere.4), [llama.cpp](https://github.com/ggml-org/llama.cpp) and forks, Betelgeuse |
 | Models | Qwen4-35B-A3B (Q4_K_S, UD-Q8_K_XL and fine-tunes), Mistral 5 Nano (MXFP4), Qwen3.6-35B-A3B, Muse Glimmer 1.5 30B, Inkling-2-Mini, Dory2.0 4B and others |
 
 ## What is measured
@@ -33,6 +33,7 @@ Question names are replaced by neutral codes per set (core41-07, g40-12, …), b
 | `data/bench.json` | One row per benchmark run |
 | `LICENSE` | CC BY 4.0 (see below) |
 | `vendor/d3.v7.9.0.min.js` | [d3](https://d3js.org) v7.9.0 for the charts (ISC licence, see `vendor/LICENSE-d3.txt`) |
+| `fonts/` | [Geist and Geist Mono](https://github.com/vercel/geist-font), the page's fonts (SIL Open Font License 1.1, see `fonts/OFL.txt`) |
 
 To view it locally: `python -m http.server` in this folder, then open http://localhost:8000.
 
@@ -44,4 +45,4 @@ The page is updated after each test session.
 
 ## Licence
 
-© 2026 SVWebo. The results, data files, text and page in this repository are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): you may copy, share and adapt them for any purpose, also commercially, as long as you give credit with a link to https://svwebo.github.io/local-llm-gpu-tests/ and say if you changed anything. Full text in [`LICENSE`](LICENSE). d3 in `vendor/` keeps its own ISC licence.
+© 2026 SVWebo. The results, data files, text and page in this repository are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): you may copy, share and adapt them for any purpose, also commercially, as long as you give credit with a link to https://svwebo.github.io/local-llm-gpu-tests/ and say if you changed anything. Full text in [`LICENSE`](LICENSE). d3 in `vendor/` keeps its own ISC licence, and the Geist fonts in `fonts/` keep the SIL Open Font License 1.1.

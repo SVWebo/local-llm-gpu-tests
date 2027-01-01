@@ -6,10 +6,13 @@
 <title>Local LLM tests on consumer GPUs</title>
 <meta name="description" content="Quality and speed of local LLMs (Qwen4-35B-A3B, Mistral 5 Nano and others) on home GPUs (RTX 3060 12 GB, Arc A770 16 GB) with Basalt-Ampere, llama.cpp and others, from an agentic tool-calling test suite.">
 <style>
+@font-face { font-family: "Geist"; font-weight: 100 900; font-display: swap; src: url(fonts/geist-latin-wght.woff2) format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url(fonts/geist-mono-latin-wght.woff2) format("woff2"); }
 /* Sizes, fonts and base styles the page expects (its colours for dark and light mode are in the page itself). */
 :root {
-  --font-anthropic-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-anthropic-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-anthropic-sans: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-anthropic-serif: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --cds-font-size-caption: 13px; --cds-font-size-body: 15px; --cds-font-size-heading: 17px; --cds-font-size-title: 28px;
   --cds-font-weight-medium: 600;
   --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 16px; --cds-gap-lg: 24px; --cds-gap-xl: 32px;
@@ -17,8 +20,8 @@
   --cds-radius: 8px; --cds-dur-slow: 400ms; --cds-ease-out: cubic-bezier(.2, .8, .2, 1);
   --cds-chart-muted: #8a8a93;
 }
-html, body { margin: 0; padding: 0; background: #1b1b1d; }
-body:has(.mt-light) { background: #ffffff; }
+html, body { margin: 0; padding: 0; background: #090b0d; }
+body:has(.mt-light) { background: #fbfaf8; }
 body { font-size: var(--cds-font-size-body); line-height: 1.45; }
 #dash-root a { color: inherit; }
 .dash-select { appearance: none; -webkit-appearance: none; font: inherit; font-size: var(--cds-font-size-caption); padding: 5px 28px 5px 8px;
@@ -59,7 +62,7 @@ window.dash = (() => {
   let rt = 0;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(redrawAll, 150); });
   return {
-    colors: ['#4e9af1', '#f2a93b', '#e8607a', '#4cc38a', '#a983f0', '#46c6d6', '#d9c84a', '#f07c4f', '#8fb3ff', '#c98a5a', '#7fd1b9'],
+    colors: Array.from({ length: 11 }, (_, i) => `var(--mt-c${i})`) /* theme variables set by the page: light mode uses darker shades */,
     data, calc(id, o) { calcs[id] = o; },
     draw(name, fn) { if (typeof fn === 'function') draws.set(name, fn); runDraw(name); },
     onData(fn) { onDataFns.push(fn); try { fn(); } catch (e) { console.error(e); } },
@@ -87,20 +90,21 @@ window.dash = (() => {
 <body>
 <div id="dash-root">
 <style>
-.mt.mt-dark { --color-bg: #1b1b1d; --color-panel: #242428; --color-border-line: #3a3a40; --color-fg: #ececef; --color-fg-muted: #a4a4ad;
-  --color-ok: #5fbf7f; --color-warn: #e0ad4c; --color-bad: #ee7a6b; --cds-text-secondary: #a4a4ad; --cds-chart-axis: #6c6c75; --cds-chart-grid: #34343a;
-  --cds-chart-reference: #8a8a93; --mt-acc: #46c6d6; --mt-acc-bg: rgba(70,198,214,.14); --mt-acc-ink: #0f2a2e; --cds-chart-status-critical: #ee7a6b; --cds-surface-popover: #2c2c31; --cds-border: #45454c; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.5); color-scheme: dark; }
-.mt.mt-light { --color-bg: #ffffff; --color-panel: #f6f6f4; --color-border-line: #e0dfdb; --color-fg: #1c1c1e; --color-fg-muted: #66656b;
-  --color-ok: #2e8a4c; --color-warn: #a86d0b; --color-bad: #c2412f; --cds-text-secondary: #5e5d63; --cds-chart-axis: #a9a8ad; --cds-chart-grid: #ecebe8;
-  --cds-chart-reference: #8a898e; --mt-acc: #0b7380; --mt-acc-bg: rgba(11,115,128,.09); --mt-acc-ink: #ffffff; --cds-chart-status-critical: #c2412f; --cds-surface-popover: #ffffff; --cds-border: #d8d7d3; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.12); color-scheme: light; }
+.mt.mt-dark { --color-bg: #090b0d; --color-panel: #0c0f12; --color-border-line: #1a2026; --color-fg: #e9ecee; --color-fg-muted: #a7b0b8;
+  --color-ok: #5fbf7f; --color-warn: #e0ad4c; --color-bad: #ee7a6b; --cds-text-secondary: #a7b0b8; --cds-chart-axis: #56616c; --cds-chart-grid: #14191e;
+  --cds-chart-reference: #8a8a93; --mt-acc: #ff7a3d; --mt-acc-bg: rgba(255,122,61,.12); --mt-acc-ink: #090b0d; --cds-chart-status-critical: #ee7a6b; --cds-surface-popover: #12161a; --cds-border: #1a2026; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.6); color-scheme: dark; }
+.mt.mt-light { --color-bg: #fbfaf8; --color-panel: #f3f2ef; --color-border-line: #e2e0db; --color-fg: #12161a; --color-fg-muted: #56616c;
+  --color-ok: #2e8a4c; --color-warn: #a86d0b; --color-bad: #c2412f; --cds-text-secondary: #56616c; --cds-chart-axis: #9aa4ad; --cds-chart-grid: #eceae6;
+  --cds-chart-reference: #8a898e; --mt-acc: #b8401a; --mt-acc-bg: rgba(184,64,26,.08); --mt-acc-ink: #ffffff; --cds-chart-status-critical: #c2412f; --cds-surface-popover: #ffffff; --cds-border: #e2e0db; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.12); color-scheme: light; }
 #dash-root { --dash-gutter: 0; }
 .mt { font-family: var(--font-anthropic-sans); color: var(--color-fg); background: var(--color-bg); padding: var(--cds-pad-lg); min-height: 100vh; box-sizing: border-box; }
 .mt .dash-select, .mt input[type=search] { background-color: var(--color-bg); color: var(--color-fg); border-color: var(--color-border-line); }
 .mt-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--cds-gap-md); flex-wrap: wrap; }
-.mt h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0 0 var(--cds-gap-xs); }
+.mt h1 { font: 700 40px/1.12 var(--font-anthropic-sans); letter-spacing: -.04em; margin: 0 0 10px; }
+.mt .mt-eyebrow { font: 500 12px/1.4 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mt-acc); margin: 0 0 6px; }
 .mt h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-sm); }
 .mt .mt-lede { color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-md); max-width: 75em; }
-.mt-filters { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: end; padding: var(--cds-pad-md); background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); margin-bottom: var(--cds-gap-md); position: sticky; top: 0; z-index: 3; }
+.mt-filters { z-index: 20 !important; display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: end; padding: var(--cds-pad-md); background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); margin-bottom: var(--cds-gap-md); position: sticky; top: 0; z-index: 3; }
 .mt-filters label { display: flex; flex-direction: column; gap: 2px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
 .mt-filters .dash-select, .mt-filters input { min-width: 8.5em; max-width: 16em; }
 .mt-filters input[type=search] { min-width: 14em; padding: 5px 8px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background-color: var(--color-bg); color: var(--color-fg); font: inherit; }
@@ -110,10 +114,11 @@ window.dash = (() => {
 .mt-btn:focus-visible, .mt-tab:focus-visible, .mt th button:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
 .mt-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: var(--cds-gap-md); border-bottom: 1px solid var(--color-border-line); }
 .mt-tab { padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--color-fg-muted); font: inherit; cursor: pointer; }
-.mt-tab[aria-selected=true] { color: var(--color-fg); border-bottom-color: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
-.mt-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(11em, 1fr)); gap: var(--cds-gap-sm); margin-bottom: var(--cds-gap-md); }
+.mt-tab[aria-selected=true] { color: var(--color-fg); border-bottom-color: var(--mt-acc); font-weight: var(--cds-font-weight-medium); }
+.mt-tab:hover { color: var(--color-fg); }
+.mt-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(9em, 1fr)); gap: var(--cds-gap-sm); margin-bottom: var(--cds-gap-md); }
 .mt-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
-.mt-kpi .mt-num { font-family: var(--font-anthropic-serif); font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; display: block; }
+.mt-kpi .mt-num { font-family: var(--font-anthropic-sans); font-weight: 700; letter-spacing: -.02em; font-size: var(--cds-font-size-title); font-variant-numeric: tabular-nums; display: block; }
 .mt-kpi .mt-cap { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
 .mt-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 34em), 1fr)); gap: var(--cds-gap-md); margin-bottom: var(--cds-gap-md); }
 .mt-chart { position: relative; min-height: 340px; }
@@ -127,12 +132,16 @@ window.dash = (() => {
 .mt-twrap { overflow: auto; max-height: 70vh; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); }
 .mt table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
 .mt th { position: sticky; top: 0; background: var(--color-panel); text-align: left; border-bottom: 1px solid var(--color-border-line); padding: 0; white-space: nowrap; z-index: 1; }
-.mt th button { all: unset; display: block; padding: 6px 8px; cursor: pointer; }
+.mt th button { all: unset; display: block; padding: 7px 8px; cursor: pointer; font: 500 12px/1.3 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--color-fg-muted); }
+.mt th button:hover { color: var(--color-fg); }
 .mt th[aria-sort=ascending] button::after { content: " \25B2"; }
 .mt th[aria-sort=descending] button::after { content: " \25BC"; }
 .mt td { padding: 4px 8px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
 .mt td.mt-wrap { white-space: normal; min-width: 18em; max-width: 34em; }
 .mt td.n, .mt th.n { text-align: right; }
+.mt td.n { font-family: var(--font-mono); } /* numbers in mono, digits in columns */
+.mt tbody tr:not(.mt-detail):hover > td { background: var(--mt-acc-bg); }
+.mt tbody tr:not(.mt-detail):hover > td.mt-lock { background: linear-gradient(var(--mt-acc-bg), var(--mt-acc-bg)), var(--color-bg); }
 .mt td.mt-lock { position: sticky; z-index: 1; background: var(--color-bg); }
 .mt th.mt-lock { z-index: 3; }
 .mt .mt-lock-last { box-shadow: 1px 0 0 var(--color-border-line), 6px 0 8px -6px rgba(0,0,0,.45); }
@@ -174,6 +183,7 @@ window.dash = (() => {
 .mt-zbar button { padding: 2px 9px; }
 /* Charts keep the normal arrow everywhere: a hand cursor hides where the tip points. */
 .mt-chart svg, .mt-chart svg * { cursor: default !important; }
+.mt-chart svg [role=button]:focus-visible { outline: 2px solid var(--mt-acc); outline-offset: 1px; }
 .mt-cmp table { width: auto; }
 .mt-cmp th { position: static; white-space: normal; max-width: 16em; padding: 6px 8px; vertical-align: bottom; }
 .mt-cmp td.mt-best { font-weight: var(--cds-font-weight-medium); color: var(--color-ok); }
@@ -183,12 +193,46 @@ window.dash = (() => {
 .mt .mt-cmp th button.mt-x:hover { background-color: var(--mt-acc); color: var(--mt-acc-ink); }
 .mt .mt-cmp th button.mt-x:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
 .mt .mt-count { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-xs); }
+/* The menus: each list is a button and a menu in the page's style (rounded, accent ring, accent hover). The Version menu groups the
+   releases under their main version, which opens on hover with a mouse and on a tap without one. The hidden select underneath keeps the value. */
+.mt .mt-vwrap { display: flex; flex-direction: column; gap: 2px; position: relative; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+.mt label.mt-note + .mt-vwrap, .mt .mt-vwrap.mt-inline { flex-direction: row; align-items: center; gap: 6px; }
+.mt .mt-vbtn { max-width: 260px; overflow: hidden; text-overflow: ellipsis; padding: 5px 26px 5px 8px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background: var(--color-bg); color: var(--color-fg); font: inherit; font-size: var(--cds-font-size-caption);
+  text-align: left; cursor: pointer; position: relative; white-space: nowrap; }
+.mt .mt-vbtn:hover, .mt .mt-vbtn[aria-expanded=true] { border-color: var(--mt-acc); }
+.mt .mt-vbtn::after { content: ""; position: absolute; right: 9px; top: 50%; width: 6px; height: 6px; border: solid var(--color-fg); border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg); }
+.mt .mt-vbtn:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+.mt .mt-vpop { position: absolute; top: 100%; left: 0; margin-top: 4px; z-index: 30; min-width: 100%; box-sizing: border-box; background: var(--cds-surface-popover); border: 1px solid var(--mt-acc); border-radius: var(--cds-radius);
+  box-shadow: var(--cds-shadow-popover); padding: 4px; font-size: 14px; color: var(--color-fg); }
+.mt .mt-vpop button { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; gap: 18px; width: 100%; padding: 5px 10px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.mt .mt-vpop button:hover, .mt .mt-vpop button:focus-visible, .mt .mt-vgrp.open > button { background: var(--mt-acc-bg); }
+.mt .mt-vpop button[aria-checked=true] { color: var(--mt-acc); font-weight: 600; }
+.mt .mt-vpop.flat { max-height: min(60vh, 32em); overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--mt-acc) 50%, transparent) transparent; } /* a half-strength accent */
+.mt .mt-vgrp { position: relative; }
+.mt .mt-vgrp > button::after { content: "\203A"; color: var(--color-fg-muted); }
+.mt .mt-vsub { display: none; }
+.mt .mt-vgrp.open > .mt-vsub { display: block; padding-left: 12px; } /* tapped open: the releases below their main version */
+:root, .mt-dark { --mt-c0: #4e9af1; --mt-c1: #f2a93b; --mt-c2: #e8607a; --mt-c3: #4cc38a; --mt-c4: #a983f0; --mt-c5: #46c6d6; --mt-c6: #d9c84a; --mt-c7: #f07c4f; --mt-c8: #8fb3ff; --mt-c9: #c98a5a; --mt-c10: #7fd1b9; } /* model colours of the public page's charts; :root too, for tips outside the page */
+.mt-light { --mt-c0: #2f72c9; --mt-c1: #a8690a; --mt-c2: #c2344f; --mt-c3: #23865a; --mt-c4: #7d4fd6; --mt-c5: #167f8f; --mt-c6: #86750f; --mt-c7: #b84a1c; --mt-c8: #4f62d1; --mt-c9: #9a5a2a; --mt-c10: #2a8570; } /* the same hues, dark enough (4:1 or more) for the light background */
+.mt-dark { --mt-q0: #4e9af1; --mt-q1: #4cc38a; --mt-q2: #a983f0; --mt-q3: #46c6d6; --mt-q4: #d9c84a; --mt-q5: #e8607a; --mt-q6: #8fb3ff; --mt-q7: #7fd1b9; --mt-q8: #c98a5a; }
+.mt-light { --mt-q0: #2f72c9; --mt-q1: #23865a; --mt-q2: #7d4fd6; --mt-q3: #167f8f; --mt-q4: #86750f; --mt-q5: #c2344f; --mt-q6: #4f62d1; --mt-q7: #2a8570; --mt-q8: #9a5a2a; } /* the same hues, dark enough to stand out on the light background */
+@media not all and (hover: hover) and (pointer: fine) { .mt .mt-vpop { max-height: min(70vh, 34em); overflow-y: auto; } } /* touch: groups open inside the menu, so a long one scrolls instead of running off the window */
+@media (hover: hover) and (pointer: fine) { /* with a mouse the releases open beside their main version on hover */
+  .mt .mt-vgrp:hover > .mt-vsub, .mt .mt-vgrp.open > .mt-vsub { display: block; position: absolute; left: calc(100% - 2px); top: -5px; padding: 4px; min-width: 14em;
+    background: var(--cds-surface-popover); border: 1px solid var(--mt-acc); border-radius: var(--cds-radius); box-shadow: var(--cds-shadow-popover); }
+  .mt .mt-vgrp.mt-flip > .mt-vsub { left: auto; right: calc(100% - 2px); } /* no room on the right: open to the left */
+  .mt .mt-vgrp.mt-in > .mt-vsub { position: static; min-width: 0; border: 0; box-shadow: none; padding: 0 0 0 12px; } /* no room on either side: inside the menu */
+}
+.mt tr.mt-hist > td { color: var(--color-fg-muted); } /* an earlier engine version of a set-up */
+.mt .mt-thint { margin: 0 0 var(--cds-gap-xs); }
+.mt .mt-thint b { color: var(--color-fg); font-weight: 500; }
 @media print { .mt-filters { position: static; } .mt-twrap { max-height: none !important; overflow: visible; } .mt-tabs { display: none; } }
 </style>
 
 <div class="mt mt-dark" id="mt-page">
   <div class="mt-head">
-    <h1 id="title">Local LLM tests on consumer GPUs</h1>
+    <div><p class="mt-eyebrow">Local LLM tests</p>
+    <h1 id="title">Local LLM tests on consumer GPUs</h1></div>
     <div id="theme-switch">
       <button class="mt-btn" type="button" id="to-light" aria-label="Switch to light mode">☀ Light mode</button>
       <button class="mt-btn" type="button" id="to-dark" aria-label="Switch to dark mode" hidden>☾ Dark mode</button>
@@ -206,6 +250,8 @@ window.dash = (() => {
     <label>Quantization<select class="dash-select" data-draw="f-quant" data-source="runs bench" aria-label="Quantization"></select></label>
     <label>Drafter<select class="dash-select" data-draw="f-drafter" data-source="runs" aria-label="Drafter"></select></label>
     <label>Context<select class="dash-select" data-draw="f-context" data-source="runs" aria-label="Context"></select></label>
+    <label title="A set-up (same GPU, model, quant, drafter and settings) run on several engine versions: show every version, the newest two, or only the newest. Older versions are grey.">History<select class="dash-select" id="f-hist" aria-label="History">
+      <option value="">Full history</option><option value="prev">Latest + previous</option><option value="latest">Latest version only</option></select></label>
     <label>Server<select class="dash-select" id="f-prod" aria-label="Production or test">
       <option value="">Daily-use and tests</option><option value="prod">Daily-use server only</option><option value="test">Tests only</option></select></label>
     <button class="mt-btn" id="f-reset" type="button">Clear filters</button>
@@ -254,6 +300,7 @@ window.dash = (() => {
     <div class="mt-card" data-embeddable id="card-top">
       <h2>Top set-ups by five-set score</h2>
       <div class="mt-chart" data-draw="topbars" data-source="cfg" style="min-height:200px"></div>
+      <p class="mt-note">The 15 best set-ups with all five sets, best first (a tie goes to the faster writer). The scale starts near the lowest score shown, so small gaps are visible; the colour is the quant. Hover a dot for the set scores; click it to open the set-up in Compare set-ups.</p>
     </div>
   </section>
 
@@ -423,7 +470,8 @@ window.MT = {
   F: ['gpu', 'engine', 'version', 'model', 'variant', 'quant', 'drafter', 'context'],
   sort: { cfgt: { f: 'five', dir: -1 }, bencht: { f: 'tg_conv', dir: -1 }, failqt: { f: 'fails', dir: -1 }, runst: { f: 'when', dir: -1 } },
   match(r, p, fields) {
-    for (const f of fields) { const v = p[f]; if (v !== undefined && v !== null && v !== '' && String(r[f]) !== String(v)) return false; }
+    for (const f of fields) { const v = p[f]; if (v === undefined || v === null || v === '') continue;
+      if (f === 'version' && String(v).startsWith('major:')) { if (vMajor(r) !== String(v).slice(6)) return false; } else if (String(r[f]) !== String(v)) return false; }
     return true;
   },
   fmt(v, d) { if (v === null || v === undefined || v === '') return ''; if (typeof v === 'number') return d === undefined ? String(v) : v.toFixed(d).replace(/\.0+$/, ''); return String(v); },
@@ -439,6 +487,7 @@ window.MT = {
     for (const r of MT.sorted(d.data, MT.sort[name])) {
       const tr = tbody.insertRow(); tr.dataset.key = encodeURIComponent(String(r[key]));
       if (r.production === true) { tr.className = 'mt-prod'; tr.title = 'This set-up was used as the daily-use server (the one the agent ran on day to day)'; }
+      if (r.hist) { tr.classList.add('mt-hist'); tr.title = (tr.title ? tr.title + '. ' : '') + 'An earlier engine version of this set-up: it also ran on a newer one'; }
       if (opt && opt.before) opt.before(tr, r);
       for (const c of cols) {
         const td = tr.insertCell(); const v = r[c.f];
@@ -463,6 +512,33 @@ window.MT = {
 
 <script>
 // Calculations: everything below follows the filters at the top.
+// Main version of a Basalt-Ampere release ("0.12" for v0.12.0-ampere.4 and its PR builds); null for heads and other engines.
+function vMajor(r) { const m = r.engine === 'Basalt-Ampere' && /^v(\d+\.\d+)/.exec(String(r.version || '')); return m ? m[1] : null; }
+// History: the versions of one set-up ranked newest first (0 = the version with the newest run); ties by version number.
+const famRun = (r) => [r.gpu, r.engine, r.model, r.variant, r.quant, r.drafter, r.spec, r.kv, r.budget, r.effort, r.answer_temp, r.context].join('|');
+// The method without its notes: build hashes, PR builds, A/B labels and warm-up marks drop out, and remarks in brackets too;
+// real settings stay ("basalt-bench; --pool-workers 8" and "basalt-bench --community" remain their own set-ups).
+function methodKey(m) {
+  return String(m || '').split(/;\s*/).filter((p) => p && !/^(A\/B\b|warm-up\b|\+ PR #|[0-9a-f]{7,}\b)/i.test(p))
+    .map((p) => p.replace(/\s*\([^)]*\)/g, '').trim()).filter(Boolean).sort().join('; ');
+}
+const famBench = (b) => [b.gpu, b.engine, b.model, b.variant, b.quant, b.drafter, b.spec, methodKey(b.method)].join('|');
+const HIST_MAX = { '': Infinity, prev: 1, latest: 0 };
+function versionDates() { const v = new Map(); for (const s of ['runs', 'bench']) { const d = dash.data(s); if (d.status === 'ok') d.data.forEach((r) => { if (r.when && (!v.has(r.version) || r.when > v.get(r.version))) v.set(r.version, r.when); }); } return v; }
+function histRank(rows, famf) {
+  const last = new Map(), vd = versionDates();
+  for (const r of rows) { const k = famf(r) + '\u0001' + r.version, w = r.when || vd.get(r.version) || ''; if (!last.has(k) || w > last.get(k)) last.set(k, w); }
+  const fams = new Map();
+  for (const [k, w] of last) { const i = k.indexOf('\u0001'), f = k.slice(0, i); if (!fams.has(f)) fams.set(f, []); fams.get(f).push({ v: k.slice(i + 1), w }); }
+  const rank = new Map();
+  for (const [f, vs] of fams) vs.sort((a, b) => (a.w && b.w ? b.w.localeCompare(a.w) : 0) || b.v.localeCompare(a.v, undefined, { numeric: true })).forEach((x, i) => rank.set(f + '\u0001' + x.v, i));
+  return (r) => rank.get(famf(r) + '\u0001' + r.version) ?? 0;
+}
+function withHist(rows, famf, rankRows) {
+  const max = HIST_MAX[dash.params().hist || ''] ?? Infinity, rk = histRank(rankRows || rows, famf), out = [];
+  for (const r of rows) { const n = rk(r); if (n <= max) out.push(n ? { ...r, hist: n } : r); }
+  return out;
+}
 const SETS5 = ['41', 'ai-parts', 'gemini40', 'followup', 'general'];
 const FIELD = { '41': 's_41', 'alerts': 's_alerts', 'ai-parts': 's_aiparts', 'gemini40': 's_gemini40', 'followup': 's_followup', 'general': 's_general', 'quick6': 's_quick6' };
 function filterRuns(runs) {
@@ -471,18 +547,20 @@ function filterRuns(runs) {
     && (!p.prod || (p.prod === 'prod' ? r.production === true : r.production !== true))
     && (!q || [r.gpu, r.model, r.variant, r.quant, r.engine, r.version, r.drafter, r.setting, r.fails, r.set, r.run].join(' ').toLowerCase().includes(q)));
 }
+// The runs in the selection with History applied; versions are ranked by the runs that ran.
+function filterRunsH(runs) { const f = filterRuns(runs); return withHist(f, famRun, f.filter((r) => r.status === 'ran')); }
 dash.calc('runsf', { inputs: ['runs'], title: 'Runs in the selection', description: 'Test runs that match the filters, newest first.',
-  fn: (runs) => filterRuns(runs).sort((a, b) => b.when.localeCompare(a.when)) });
+  fn: (runs) => filterRunsH(runs).sort((a, b) => b.when.localeCompare(a.when)) });
 dash.calc('cfg', { inputs: ['runs', 'bench'], title: 'Set-ups compared', description: 'Runs grouped by engine, version, model, variant, quant and settings; set scores are the average passed over the runs of that set.',
   fn: (runs, bench) => {
     const g = new Map();
-    for (const r of filterRuns(runs)) { if (r.status !== 'ran') continue; if (!g.has(r.config)) g.set(r.config, []); g.get(r.config).push(r); }
+    for (const r of filterRunsH(runs)) { if (r.status !== 'ran') continue; if (!g.has(r.config)) g.set(r.config, []); g.get(r.config).push(r); }
     const avg = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
     const r1 = (x) => x === null ? null : Math.round(x * 10) / 10;
     const out = [];
     for (const [config, rs] of g) {
       const f = rs[0]; const row = { config, gpu: f.gpu, model: f.model, variant: f.variant, quant: f.quant, engine: f.engine, version: f.version, drafter: f.drafter,
-        spec: f.spec, kv: f.kv, budget: f.budget, effort: f.effort, answer_temp: f.answer_temp, context: f.context, production: rs.some((x) => x.production === true), runs: rs.length };
+        spec: f.spec, kv: f.kv, budget: f.budget, effort: f.effort, answer_temp: f.answer_temp, context: f.context, production: rs.some((x) => x.production === true), runs: rs.length, hist: f.hist || 0 };
       for (const [s, fld] of Object.entries(FIELD)) { const v = rs.filter((x) => x.set === s && x.total).map((x) => x.passed); row[fld] = r1(avg(v)); }
       const have5 = SETS5.every((s) => row[FIELD[s]] !== null);
       row.five = have5 ? r1(SETS5.reduce((t, s) => t + row[FIELD[s]], 0)) : null;
@@ -517,7 +595,7 @@ dash.calc('kpis', { inputs: ['runsf', 'cfg'], title: 'Headline counts', descript
   } });
 dash.calc('benchf', { inputs: ['bench'], title: 'Benchmarks in the selection', description: 'Speed benchmark rows that match the engine, version, model, variant and quant filters.',
   fn: (bench) => { const p = dash.params(); const q = String(p.q || '').toLowerCase().trim();
-    return bench.filter((b) => MT.match(b, p, ['gpu', 'engine', 'version', 'model', 'variant', 'quant']) && (!q || [b.gpu, b.model, b.variant, b.quant, b.engine, b.version, b.drafter, b.method].join(' ').toLowerCase().includes(q))); } });
+    return withHist(bench.filter((b) => MT.match(b, p, ['gpu', 'engine', 'version', 'model', 'variant', 'quant']) && (!q || [b.gpu, b.model, b.variant, b.quant, b.engine, b.version, b.drafter, b.method].join(' ').toLowerCase().includes(q))), famBench); } });
 // Charts group by model and quant; a GPU other than the one most runs used is added to the name.
 const GPU_MAIN = 'RTX 3060 12 GB';
 const bkey = (b) => [b.model, b.variant !== 'stock' ? b.variant : '', b.quant, b.gpu && b.gpu !== GPU_MAIN ? b.gpu : ''].filter(Boolean).join(' · ');
@@ -545,7 +623,10 @@ function optDraw(name, field, srcs) {
     const vals = new Set();
     for (const s of srcs) { const d = dash.data(s); if (d.status === 'ok') d.data.forEach((r) => { if (r[field] !== undefined && r[field] !== null && r[field] !== '' && r[field] !== '-') vals.add(String(r[field])); }); }
     const all = [...vals].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    sel.replaceChildren(new Option('All', ''), ...all.map((v) => new Option(field === 'context' ? v + 'K' : v, v)));
+    if (field === 'version') { // the main versions too ("major:0.12" = every v0.12 release), for the grouped Version menu
+      const mj = new Set(); for (const sr of srcs) { const d = dash.data(sr); if (d.status === 'ok') d.data.forEach((r) => { const m = vMajor(r); if (m) mj.add(m); }); }
+      all.push(...[...mj].map((m) => 'major:' + m)); }
+    sel.replaceChildren(new Option('All', ''), ...all.map((v) => new Option(field === 'context' ? v + 'K' : v.startsWith('major:') ? 'All v' + v.slice(6) : v, v)));
     sel.value = String(dash.params()[field] ?? '');
     sel.onchange = () => dash.setParams({ [field]: sel.value || null });
   });
@@ -554,6 +635,7 @@ optDraw('f-gpu', 'gpu', ['runs', 'bench']); optDraw('f-engine', 'engine', ['runs
 optDraw('f-variant', 'variant', ['runs', 'bench']); optDraw('f-quant', 'quant', ['runs', 'bench']); optDraw('f-drafter', 'drafter', ['runs']); optDraw('f-context', 'context', ['runs']);
 document.querySelectorAll('#f-q').forEach((el) => { let t; el.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => dash.setParams({ q: el.value.trim() || null }), 250); }); });
 document.querySelectorAll('#f-prod').forEach((el) => el.addEventListener('change', () => dash.setParams({ prod: el.value || null })));
+document.querySelectorAll('#f-hist').forEach((el) => { el.value = dash.params().hist || ''; el.addEventListener('change', () => dash.setParams({ hist: el.value || null })); });
 document.querySelectorAll('#yset').forEach((el) => el.addEventListener('change', () => dash.setParams({ yset: el.value })));
 document.querySelectorAll('#tset').forEach((el) => el.addEventListener('change', () => dash.setParams({ tset: el.value })));
 ['tfrom', 'tto'].forEach((k) => document.querySelectorAll('#' + k).forEach((el) => {
@@ -570,7 +652,112 @@ document.querySelectorAll('#bmetric').forEach((el) => el.addEventListener('chang
 document.querySelectorAll('#f-reset').forEach((el) => el.addEventListener('click', () => {
   dash.resetParams(); document.querySelectorAll('#f-q').forEach((i) => { i.value = ''; }); document.querySelectorAll('#f-prod').forEach((i) => { i.value = ''; });
   document.querySelectorAll('#yset').forEach((i) => { i.value = 'five'; }); document.querySelectorAll('#tset').forEach((i) => { i.value = '41'; }); document.querySelectorAll('#tfrom, #tto').forEach((i) => { i.value = ''; }); document.querySelectorAll('#bmetric').forEach((i) => { i.value = 'tg_conv'; });
+  document.querySelectorAll('#f-hist').forEach((i) => { i.value = ''; }); setTimeout(menusRender, 0);
 }));
+// ---- the menus: every list becomes a button and a menu in the page's style. The select stays, hidden, and keeps the value:
+// a pick sets it and fires its change event, so everything works as before. Version groups the releases under their main version.
+const MENUS = [];
+const HOVER = matchMedia('(hover: hover) and (pointer: fine)'); // the same test as the CSS that opens groups on hover
+function menuFor(sel) {
+  const lab = sel.closest('label'); if (!lab) return;
+  const wrap = document.createElement('div'), name = document.createElement('span'), inline = lab.classList.contains('mt-note');
+  wrap.className = 'mt-vwrap' + (inline ? ' mt-inline' : ''); if (lab.title) wrap.title = lab.title;
+  const key = sel.id || sel.dataset.draw; name.id = key + '-lab';
+  name.textContent = [...lab.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
+  const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mt-vbtn'; btn.id = key + '-btn';
+  btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-labelledby', name.id + ' ' + btn.id);
+  const isV = sel.dataset.draw === 'f-version';
+  const pop = document.createElement('div'); pop.className = 'mt-vpop' + (isV ? '' : ' flat'); pop.setAttribute('role', 'menu'); pop.setAttribute('aria-labelledby', name.id); pop.hidden = true;
+  lab.replaceWith(wrap); wrap.append(name, sel, btn, pop); sel.style.display = 'none'; sel.setAttribute('aria-hidden', 'true'); sel.tabIndex = -1; // not the hidden attribute: the page skips drawing into hidden parts, and the lists must still fill
+  const m = { sel, wrap, btn, pop, isV }; MENUS.push(m);
+  btn.onclick = () => menuOpen(m, pop.hidden, false);
+  btn.onkeydown = (e) => { if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); menuOpen(m, true, true); }
+    else if (e.key === 'Escape' && !pop.hidden) { e.preventDefault(); menuOpen(m, false); } };
+  pop.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.classList.contains('mt-vhead')) { menuGroup(b.parentElement); return; } // a tap (or click) opens or closes a group
+    sel.value = b.dataset.v; menuOpen(m, false); btn.focus(); sel.dispatchEvent(new Event('change')); menuRender(m);
+  });
+  pop.addEventListener('keydown', (e) => {
+    const vis = [...pop.querySelectorAll('button')].filter((x) => x.offsetParent !== null), i = vis.indexOf(document.activeElement), b = document.activeElement;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = vis[(i + (e.key === 'ArrowDown' ? 1 : -1) + vis.length) % vis.length]; if (n) n.focus(); }
+    else if (e.key === 'ArrowRight' && b.classList.contains('mt-vhead')) { e.preventDefault(); menuGroup(b.parentElement, true); b.nextSibling.querySelector('button').focus(); }
+    else if (e.key === 'ArrowLeft' && b.closest('.mt-vsub')) { e.preventDefault(); const g = b.closest('.mt-vgrp'); menuGroup(g, false); g.firstChild.focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); menuOpen(m, false); btn.focus(); }
+    else if (e.key === 'Tab') menuOpen(m, false);
+  });
+  new MutationObserver(() => { const sig = [...sel.options].map((o) => o.value + '\u0001' + o.text).join('\u0002'); if (sig !== m.sig) { m.sig = sig; menuRender(m); } }).observe(sel, { childList: true }); // the filter lists are rebuilt when the data or filters change
+  sel.addEventListener('change', () => menuRender(m));
+  menuRender(m);
+}
+let mtMeasure = null;
+function menuWidth(m, texts) { // as wide as the longest choice, as a select is, so the bar does not jump when a value changes
+  mtMeasure = mtMeasure || document.createElement('canvas').getContext('2d'); mtMeasure.font = (() => { const cs = getComputedStyle(m.btn); return cs.font || `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; })(); // some browsers give an empty shorthand
+  m.btn.style.minWidth = Math.min(260, Math.ceil(Math.max(0, ...texts.map((t) => mtMeasure.measureText(t).width)) + 40)) + 'px'; // at most 260 px: a long name ends in …
+}
+// Which engine each version belongs to (a version string is unique to one engine in these tests).
+function versionEngines() { const e = new Map(); for (const s of ['runs', 'bench']) { const d = dash.data(s); if (d.status === 'ok') d.data.forEach((r) => { if (r.version) e.set(String(r.version), r.engine); }); } return e; }
+const vDesc = (a, b) => String(b).replace(/^v/, '').localeCompare(String(a).replace(/^v/, ''), undefined, { numeric: true });
+function menuRender(m) {
+  const { sel, btn, pop } = m, cur = sel.value, opts = [...sel.options];
+  const item = (v, text) => { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', String(v === cur)); b.dataset.v = v; b.textContent = text; return b; };
+  const group = (title, items, hot) => { const g = document.createElement('div'); g.className = 'mt-vgrp';
+    const head = document.createElement('button'); head.type = 'button'; head.className = 'mt-vhead'; head.textContent = title; head.setAttribute('role', 'menuitem'); head.setAttribute('aria-haspopup', 'menu'); head.setAttribute('aria-expanded', 'false');
+    if (hot) head.style.color = 'var(--mt-acc)';
+    const sub = document.createElement('div'); sub.className = 'mt-vsub'; sub.setAttribute('role', 'menu'); sub.append(...items); g.append(head, sub);
+    g.addEventListener('mouseenter', () => { if (!HOVER.matches) return; // hover opens it through CSS: close any group a click or key left open
+      g.parentElement.querySelectorAll(':scope > .mt-vgrp.open').forEach((x) => { if (x !== g) menuGroup(x, false); }); head.setAttribute('aria-expanded', 'true'); placeSub(g); });
+    g.addEventListener('mouseleave', () => head.setAttribute('aria-expanded', String(g.classList.contains('open'))));
+    return g; };
+  if (!m.isV) { menuWidth(m, opts.map((o) => o.text)); pop.replaceChildren(...opts.map((o) => item(o.value, o.text))); btn.textContent = (opts.find((o) => o.value === cur) || opts[0] || { text: '' }).text; return; }
+  const eng = versionEngines(), rel = opts.map((o) => o.value).filter((v) => v && !v.startsWith('major:')), maj = (v) => vMajor({ engine: eng.get(v), version: v });
+  const label = (v) => (!v ? 'All' : v.startsWith('major:') ? 'All v' + v.slice(6) : eng.get(v) && eng.get(v) !== 'Basalt-Ampere' ? eng.get(v) + ' ' + v : v);
+  const parts = [item('', 'All')];
+  for (const mj of [...new Set(rel.map(maj).filter(Boolean))].sort(vDesc)) {
+    const vs = rel.filter((v) => maj(v) === mj).sort(vDesc);
+    parts.push(group('Basalt-Ampere v' + mj, [item('major:' + mj, 'All v' + mj), ...vs.map((v) => item(v, v))], cur === 'major:' + mj || vs.includes(cur)));
+  }
+  const heads = rel.filter((v) => !maj(v) && eng.get(v) === 'Basalt-Ampere').sort(vDesc);
+  if (heads.length) parts.push(group('Basalt-Ampere builds from main', heads.map((v) => item(v, v)), heads.includes(cur)));
+  const other = rel.filter((v) => !maj(v) && eng.get(v) !== 'Basalt-Ampere').sort((a, b) => label(a).localeCompare(label(b), undefined, { numeric: true }));
+  if (other.length) parts.push(group('Other engines', other.map((v) => item(v, label(v))), other.includes(cur)));
+  pop.replaceChildren(...parts);
+  menuWidth(m, ['All', ...rel.map(label), ...[...new Set(rel.map(maj).filter(Boolean))].map((x) => 'All v' + x)]);
+  btn.textContent = label(cur);
+}
+function menuOpen(m, open, focusFirst) {
+  if (open) for (const o of MENUS) if (o !== m && !o.pop.hidden) menuOpen(o, false); // one menu open at a time
+  m.pop.hidden = !open; m.btn.setAttribute('aria-expanded', String(open));
+  if (!open) m.pop.querySelectorAll('.mt-vgrp.open').forEach((g) => menuGroup(g, false));
+  else if (focusFirst) { const c = m.pop.querySelector('button[aria-checked=true]'); if (c && c.closest('.mt-vsub')) menuGroup(c.closest('.mt-vgrp'), true); (c || m.pop.querySelector('button')).focus(); }
+}
+function placeSub(g) { // a flyout opens to the right; to the left when the window ends first; inside the menu when neither side has room
+  const s = g.lastElementChild; g.classList.remove('mt-flip', 'mt-in'); if (getComputedStyle(s).position !== 'absolute') return;
+  if (s.getBoundingClientRect().right > innerWidth - 8) { g.classList.add('mt-flip'); if (s.getBoundingClientRect().left < 8) { g.classList.remove('mt-flip'); g.classList.add('mt-in'); } } }
+function menuGroup(g, open) { open = open ?? !g.classList.contains('open');
+  if (open) g.parentElement.querySelectorAll(':scope > .mt-vgrp.open').forEach((x) => { if (x !== g) menuGroup(x, false); });
+  g.classList.toggle('open', open); g.firstChild.setAttribute('aria-expanded', String(open)); if (open) placeSub(g); }
+const menusRender = () => MENUS.forEach(menuRender);
+document.querySelectorAll('#mt-page select.dash-select').forEach(menuFor);
+document.addEventListener('pointerdown', (e) => { for (const m of MENUS) if (!m.pop.hidden && !m.wrap.contains(e.target)) menuOpen(m, false); });
+// ---- wide tables: a line on how to move them, and keys that move the table under the mouse (no click needed: a click opens a row).
+// Up and down hand over to the page at the table's top and end, so the page still scrolls on.
+document.querySelectorAll('#mt-page .mt-twrap:not(.mt-twrap-free)').forEach((w) => {
+  const hint = document.createElement('p'); hint.className = 'mt-note mt-thint';
+  hint.innerHTML = 'Move sideways with <b>Shift + mouse wheel</b> or the bar at the bottom of the table; with the mouse over the table, <b>\u2190 \u2192 \u2191 \u2193</b>, <b>Page Up / Page Down</b> and <b>Home / End</b> move it too. <span class="mt-histhint">Grey rows are earlier engine versions of a set-up that also ran on a newer one (History, at the top, picks how many to show).</span>';
+  w.before(hint);
+  let over = false; w.addEventListener('pointerenter', () => { over = true; }); w.addEventListener('pointerleave', () => { over = false; });
+  addEventListener('keydown', (e) => {
+    if (!over || !w.offsetParent || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+    if (e.target.closest && e.target.closest('select, textarea, input:not([type=checkbox]), [contenteditable], .mt-vpop')) return;
+    const page = Math.max(40, w.clientHeight - 80), maxX = w.scrollWidth - w.clientWidth;
+    const dx = { ArrowLeft: -120, ArrowRight: 120 }[e.key], dy = { ArrowUp: -40, ArrowDown: 40, PageUp: -page, PageDown: page }[e.key];
+    if (e.key === 'Home' || e.key === 'End') { if (maxX <= 0) return; w.scrollLeft = e.key === 'Home' ? 0 : maxX; e.preventDefault(); return; }
+    if (dx !== undefined) { if (maxX <= 0) return; w.scrollBy({ left: dx }); e.preventDefault(); return; }
+    if (dy !== undefined) { const can = dy < 0 ? w.scrollTop > 0 : w.scrollTop + w.clientHeight < w.scrollHeight - 1; if (can) { w.scrollBy({ top: dy }); e.preventDefault(); } }
+  });
+});
+dash.onData(() => { const on = (dash.params().hist || '') !== 'latest'; document.querySelectorAll('.mt-histhint').forEach((s) => { s.hidden = !on; }); });
 function openTab(id) {
   document.querySelectorAll('[data-section]').forEach((s) => { s.hidden = s.id !== id; });
   document.querySelectorAll('.mt-tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === id)));
@@ -628,6 +815,8 @@ function fitTables() {
 let mtFitT = 0;
 const mtFitSoon = () => { cancelAnimationFrame(mtFitT); mtFitT = requestAnimationFrame(fitTables); };
 window.addEventListener('resize', mtFitSoon);
+// Charts size their labels by measuring text: measure again once the page's own font has loaded (it swaps in after the first drawing).
+if (document.fonts) document.fonts.ready.then(() => { MENUS.forEach((m) => { m.sig = null; menuRender(m); }); window.dispatchEvent(new Event('resize')); }); // menus and charts measured again in the loaded font
 document.addEventListener('scroll', mtFitSoon, { capture: true, passive: true });
 document.querySelectorAll('.mt-tab').forEach((b) => b.addEventListener('click', mtFitSoon));
 setTimeout(fitTables, 300);
@@ -1173,7 +1362,7 @@ function rangeChart(el, o) {
   const pal = MT.palette(MT.allModels()), col = (g) => pal.get(g.model) || dash.colors[0];
   const has = o.groups.filter((g) => g.vals.length).sort((a, b) => b.best.v - a.best.v);
   const W = el.clientWidth || 600, rh = 30, m = { t: 6, r: 190, b: 26 }; const H = m.t + has.length * rh + m.b;
-  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', o.aria);
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'group').attr('aria-label', o.aria);
   m.r = Math.max(120, Math.min(Math.ceil(textW(svg, has.map(o.end))) + 18, W * 0.42));
   const labs = svg.append('g').selectAll('text').data(has).join('text').text((g) => `${g.k} (${g.vals.length})`).attr('y', (g, i) => m.t + i * rh + 19)
     .style('font-weight', (g) => g.k === o.pick ? 'var(--cds-font-weight-medium)' : null);
@@ -1216,7 +1405,7 @@ const openCfg = (c) => { MT.picked.add(c.config); MT.open.add(c.config); if (win
 function hbars(el, rows, valf, labf, tipf, maxN, unit, colorf, endf, clickf) {
   el.replaceChildren(); const top = rows.slice(0, maxN);
   const W = el.clientWidth || 600, bh = 20, m = { l: 10, r: 46, t: 4, b: 4 };
-  const svg = d3.select(el).append('svg').attr('role', 'img').attr('aria-label', 'Ranked bars');
+  const svg = d3.select(el).append('svg').attr('role', clickf ? 'group' : 'img').attr('aria-label', 'Ranked bars');
   const endTxt = (p) => (endf ? endf(p) : valf(p) + unit); m.r = Math.min(Math.ceil(textW(svg, top.map(endTxt))) + 14, W * 0.45);
   const labs = svg.append('g').selectAll('text').data(top).join('text').text(labf).attr('y', (p, i) => m.t + i * bh + 14);
   let lw = 0; labs.each(function () { lw = Math.max(lw, this.getComputedTextLength()); }); lw = Math.min(lw + 8, W - m.r - 80, W * 0.55);
@@ -1227,14 +1416,51 @@ function hbars(el, rows, valf, labf, tipf, maxN, unit, colorf, endf, clickf) {
   svg.append('g').selectAll('rect').data(top).join('rect').attr('x', lw).attr('y', (p, i) => m.t + i * bh + 3).attr('height', bh - 6)
     .attr('width', (p) => Math.max(1, x(valf(p)) - lw)).style('fill', colorf || (() => dash.colors[0])).attr('rx', 2)
     .style('cursor', clickf ? 'pointer' : null).on('click', (ev, p) => { if (clickf) clickf(p); })
+    .attr('tabindex', clickf ? 0 : null).attr('role', clickf ? 'button' : null).attr('aria-label', clickf ? (p) => tipf(p).join('. ') : null)
+    .on('keydown', (ev, p) => { if (clickf && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); clickf(p); } })
     .on('mousemove', (ev, p) => MT.tipAt(tip, el, ev, tipf(p))).on('mouseleave', () => { tip.hidden = true; });
   svg.append('g').selectAll('text').data(top).join('text').attr('x', (p) => x(valf(p)) + 4).attr('y', (p, i) => m.t + i * bh + 14).text(endTxt);
 }
+// Ranked dots: one row per item on a scale that starts near the lowest value shown, so close scores stay apart; a legend for the colours.
+function rankDots(el, o) {
+  el.replaceChildren(); const top = o.rows.slice(0, o.maxN);
+  const leg = document.createElement('div'); leg.className = 'mt-legend';
+  for (const [k, col] of o.keys) { const s = document.createElement('span'); s.style.display = 'inline-flex'; s.style.alignItems = 'center'; s.style.gap = '5px';
+    const sw = document.createElement('span'); sw.className = 'mt-sw'; sw.style.background = col; s.append(sw, document.createTextNode(k)); leg.appendChild(s); }
+  el.appendChild(leg);
+  const W = el.clientWidth || 600, bh = 22, m = { l: 10, r: 46, t: 8, b: 26 };
+  const svg = d3.select(el).append('svg').attr('role', 'group').attr('aria-label', o.aria);
+  m.r = Math.min(Math.ceil(textW(svg, top.map(o.end))) + 18, W * 0.3);
+  const labs = svg.append('g').selectAll('text').data(top).join('text').text(o.lab).attr('y', (p, i) => m.t + i * bh + 15);
+  let lw = 0; labs.each(function () { lw = Math.max(lw, this.getComputedTextLength()); }); lw = Math.min(lw + 10, W - m.r - 120, W * 0.5);
+  labs.attr('x', lw - 8).attr('text-anchor', 'end').each(function () { const t = this; while (t.getComputedTextLength() > lw - 10 && t.textContent.length > 4) t.textContent = t.textContent.slice(0, -2) + '…'; });
+  const H = m.t + top.length * bh + m.b; svg.attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+  const lo = o.lo(top), x = d3.scaleLinear().domain([lo, o.hi]).range([lw + 8, W - m.r]);
+  const ax = svg.append('g').attr('transform', `translate(0,${H - m.b + 4})`);
+  for (const v of x.ticks(Math.min(10, o.hi - lo))) {
+    svg.append('line').attr('x1', x(v)).attr('x2', x(v)).attr('y1', m.t - 4).attr('y2', H - m.b + 2).style('stroke', 'var(--cds-chart-grid)');
+    ax.append('text').attr('x', x(v)).attr('y', 12).attr('text-anchor', 'middle').text(v);
+  }
+  const tip = document.createElement('div'); tip.className = 'mt-tip'; tip.hidden = true; el.appendChild(tip);
+  const row = svg.append('g').selectAll('g').data(top).join('g').attr('transform', (p, i) => `translate(0,${m.t + i * bh + 11})`)
+    .style('cursor', 'pointer').attr('tabindex', 0).attr('role', 'button').attr('aria-label', (p) => o.tip(p).join('. ') + '. Open in Compare set-ups')
+    .on('click', (ev, p) => o.click(p)).on('keydown', (ev, p) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); o.click(p); } })
+    .on('mousemove', (ev, p) => MT.tipAt(tip, el, ev, o.tip(p))).on('mouseleave', () => { tip.hidden = true; });
+  row.append('rect').attr('x', 0).attr('y', -bh / 2).attr('width', W).attr('height', bh).style('fill', 'transparent');
+  row.append('line').attr('x1', x(lo)).attr('x2', (p) => x(o.val(p))).style('stroke', (p) => o.color(p)).style('stroke-opacity', 0.35).style('stroke-width', 2);
+  row.append('circle').attr('cx', (p) => x(o.val(p))).attr('r', 6).style('fill', (p) => o.color(p));
+  row.append('text').attr('x', (p) => x(o.val(p)) + 11).attr('y', 4).text(o.end).style('fill', 'var(--color-fg)');
+}
+const quantKey = (c) => (c.variant && c.variant !== 'stock' ? c.variant + ' · ' : '') + c.quant;
 dash.draw('topbars', (el) => { const d = dash.data('cfg'); if (d.status !== 'ok') { el.textContent = d.status === 'error' ? 'This chart could not load.' : '—'; return; }
-  const pal = MT.palette(MT.allModels());
   const rows = d.data.filter((c) => c.five !== null).sort((a, b) => b.five - a.five || (b.write_tps || 0) - (a.write_tps || 0));
   if (!rows.length) { el.textContent = 'No set-up in the selection has all five sets.'; return; }
-  hbars(el, rows, (c) => c.five, cfgLabel, (c) => [cfgLabel(c), `5 sets: ${c.five}/145 · with alerts ${c.six ?? '–'}/157`, `41: ${c.s_41} · ai-parts ${c.s_aiparts} · gemini40 ${c.s_gemini40} · followup ${c.s_followup} · general ${c.s_general}`, `write ${c.write_tps ?? '–'} tok/s · ${c.avg_s ?? '–'} s per question · ${c.runs} runs`], 15, '', (c) => pal.get(c.model)); });
+  const top = rows.slice(0, 15), pal = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => `var(--mt-q${i})`); // theme colours, no orange: that is the page's accent
+  const keys = [...new Set(top.map(quantKey))], col = new Map(keys.map((k, i) => [k, pal[i % pal.length]]));
+  rankDots(el, { rows: top, maxN: 15, keys: [...col], aria: 'Top set-ups by five-set score', val: (c) => c.five, lab: (c) => cfgLabel(c),
+    lo: (t) => Math.max(0, Math.floor((d3.min(t, (c) => c.five) - 4) / 5) * 5), hi: 145,
+    end: (c) => `${c.five}${c.write_tps ? ' · ' + c.write_tps + ' tok/s' : ''}`, color: (c) => col.get(quantKey(c)), click: openCfg,
+    tip: (c) => [cfgLabel(c), `5 sets: ${c.five}/145 · with alerts ${c.six ?? '–'}/157`, `41: ${c.s_41} · ai-parts ${c.s_aiparts} · gemini40 ${c.s_gemini40} · followup ${c.s_followup} · general ${c.s_general}`, `write ${c.write_tps ?? '–'} tok/s · ${c.avg_s ?? '–'} s per question · ${c.runs} runs`] }); });
 dash.draw('benchbars', (el) => { const d = dash.data('benchf'); el.replaceChildren(); if (d.status !== 'ok') { el.textContent = d.status === 'error' ? 'This chart could not load.' : '—'; return; }
   const f = dash.params().bmetric || 'tg_conv', pick = dash.params().bgroup || '', unit = f.startsWith('acc') ? ' %' : '';
   const pal = MT.palette(MT.allModels());
@@ -1271,6 +1497,6 @@ dash.draw('failbars', (el) => { const d = dash.data('failq'); if (d.status !== '
 © 2026 SVWebo · results, data and text under <a style="color: inherit" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (credit with a link) · data and page: <a style="color: inherit" href="https://github.com/SVWebo/local-llm-gpu-tests">github.com/SVWebo/local-llm-gpu-tests</a> · updated <span id="upd"></span> · charts by <a style="color: inherit" href="https://d3js.org">d3</a> (ISC)
 </footer>
 <script>document.getElementById('upd').textContent = "2027-01-01";</script>
-<script>dash._start({ runs: 'data/runs.json', tests: 'data/tests.json', bench: 'data/bench.json' }, {"gpu": "", "engine": "", "version": "", "model": "", "variant": "", "quant": "", "drafter": "", "context": "", "prod": "", "q": "", "yset": "five", "bmetric": "tg_conv", "bgroup": "", "tset": "41", "tfrom": "", "tto": "", "ogroup": "", "tgroup": ""});</script>
+<script>dash._start({ runs: 'data/runs.json', tests: 'data/tests.json', bench: 'data/bench.json' }, {"gpu": "", "engine": "", "version": "", "model": "", "variant": "", "quant": "", "drafter": "", "context": "", "prod": "", "q": "", "yset": "five", "bmetric": "tg_conv", "bgroup": "", "tset": "41", "tfrom": "", "tto": "", "ogroup": "", "tgroup": "", "hist": ""});</script>
 </body>
 </html>
