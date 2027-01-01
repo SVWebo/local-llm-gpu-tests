@@ -104,7 +104,7 @@ window.dash = (() => {
 .mt .mt-eyebrow { font: 500 12px/1.4 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mt-acc); margin: 0 0 6px; }
 .mt h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-sm); }
 .mt .mt-lede { color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-md); max-width: 75em; }
-.mt-filters { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: end; padding: var(--cds-pad-md); background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); margin-bottom: var(--cds-gap-md); position: sticky; top: 0; z-index: 3; }
+.mt-filters { z-index: 20 !important; display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: end; padding: var(--cds-pad-md); background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); margin-bottom: var(--cds-gap-md); position: sticky; top: 0; z-index: 3; }
 .mt-filters label { display: flex; flex-direction: column; gap: 2px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
 .mt-filters .dash-select, .mt-filters input { min-width: 8.5em; max-width: 16em; }
 .mt-filters input[type=search] { min-width: 14em; padding: 5px 8px; border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background-color: var(--color-bg); color: var(--color-fg); font: inherit; }
@@ -517,13 +517,14 @@ function methodKey(m) {
 }
 const famBench = (b) => [b.gpu, b.engine, b.model, b.variant, b.quant, b.drafter, b.spec, methodKey(b.method)].join('|');
 const HIST_MAX = { '': Infinity, prev: 1, latest: 0 };
+function versionDates() { const v = new Map(); for (const s of ['runs', 'bench']) { const d = dash.data(s); if (d.status === 'ok') d.data.forEach((r) => { if (r.when && (!v.has(r.version) || r.when > v.get(r.version))) v.set(r.version, r.when); }); } return v; }
 function histRank(rows, famf) {
-  const last = new Map();
-  for (const r of rows) { const k = famf(r) + '\u0001' + r.version, w = r.when || ''; if (!last.has(k) || w > last.get(k)) last.set(k, w); }
+  const last = new Map(), vd = versionDates();
+  for (const r of rows) { const k = famf(r) + '\u0001' + r.version, w = r.when || vd.get(r.version) || ''; if (!last.has(k) || w > last.get(k)) last.set(k, w); }
   const fams = new Map();
   for (const [k, w] of last) { const i = k.indexOf('\u0001'), f = k.slice(0, i); if (!fams.has(f)) fams.set(f, []); fams.get(f).push({ v: k.slice(i + 1), w }); }
   const rank = new Map();
-  for (const [f, vs] of fams) vs.sort((a, b) => b.w.localeCompare(a.w) || b.v.localeCompare(a.v, undefined, { numeric: true })).forEach((x, i) => rank.set(f + '\u0001' + x.v, i));
+  for (const [f, vs] of fams) vs.sort((a, b) => (a.w && b.w ? b.w.localeCompare(a.w) : 0) || b.v.localeCompare(a.v, undefined, { numeric: true })).forEach((x, i) => rank.set(f + '\u0001' + x.v, i));
   return (r) => rank.get(famf(r) + '\u0001' + r.version) ?? 0;
 }
 function withHist(rows, famf, rankRows) {
@@ -649,6 +650,7 @@ document.querySelectorAll('#f-reset').forEach((el) => el.addEventListener('click
 // ---- the menus: every list becomes a button and a menu in the page's style. The select stays, hidden, and keeps the value:
 // a pick sets it and fires its change event, so everything works as before. Version groups the releases under their main version.
 const MENUS = [];
+const HOVER = matchMedia('(hover: hover) and (pointer: fine)'); // the same test as the CSS that opens groups on hover
 function menuFor(sel) {
   const lab = sel.closest('label'); if (!lab) return;
   const wrap = document.createElement('div'), name = document.createElement('span'), inline = lab.classList.contains('mt-note');
@@ -695,7 +697,10 @@ function menuRender(m) {
   const group = (title, items, hot) => { const g = document.createElement('div'); g.className = 'mt-vgrp';
     const head = document.createElement('button'); head.type = 'button'; head.className = 'mt-vhead'; head.textContent = title; head.setAttribute('role', 'menuitem'); head.setAttribute('aria-haspopup', 'menu'); head.setAttribute('aria-expanded', 'false');
     if (hot) head.style.color = 'var(--mt-acc)';
-    const sub = document.createElement('div'); sub.className = 'mt-vsub'; sub.setAttribute('role', 'menu'); sub.append(...items); g.append(head, sub); return g; };
+    const sub = document.createElement('div'); sub.className = 'mt-vsub'; sub.setAttribute('role', 'menu'); sub.append(...items); g.append(head, sub);
+    g.addEventListener('mouseenter', () => { if (HOVER.matches) head.setAttribute('aria-expanded', 'true'); }); // hover opens it through CSS
+    g.addEventListener('mouseleave', () => head.setAttribute('aria-expanded', String(g.classList.contains('open'))));
+    return g; };
   if (!m.isV) { menuWidth(m, opts.map((o) => o.text)); pop.replaceChildren(...opts.map((o) => item(o.value, o.text))); btn.textContent = (opts.find((o) => o.value === cur) || opts[0] || { text: '' }).text; return; }
   const eng = versionEngines(), rel = opts.map((o) => o.value).filter((v) => v && !v.startsWith('major:')), maj = (v) => vMajor({ engine: eng.get(v), version: v });
   const label = (v) => (!v ? 'All' : v.startsWith('major:') ? 'All v' + v.slice(6) : eng.get(v) && eng.get(v) !== 'Basalt-Ampere' ? eng.get(v) + ' ' + v : v);
