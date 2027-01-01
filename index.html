@@ -220,6 +220,8 @@ window.dash = (() => {
 @media (hover: hover) and (pointer: fine) { /* with a mouse the releases open beside their main version on hover */
   .mt .mt-vgrp:hover > .mt-vsub, .mt .mt-vgrp.open > .mt-vsub { display: block; position: absolute; left: calc(100% - 2px); top: -5px; padding: 4px; min-width: 14em;
     background: var(--cds-surface-popover); border: 1px solid var(--mt-acc); border-radius: var(--cds-radius); box-shadow: var(--cds-shadow-popover); }
+  .mt .mt-vgrp.mt-flip > .mt-vsub { left: auto; right: calc(100% - 2px); } /* no room on the right: open to the left */
+  .mt .mt-vgrp.mt-in > .mt-vsub { position: static; min-width: 0; border: 0; box-shadow: none; padding: 0 0 0 12px; } /* no room on either side: inside the menu */
 }
 .mt tr.mt-hist > td { color: var(--color-fg-muted); } /* an earlier engine version of a set-up */
 .mt .mt-thint { margin: 0 0 var(--cds-gap-xs); }
@@ -684,7 +686,7 @@ function menuFor(sel) {
     else if (e.key === 'Escape') { e.preventDefault(); menuOpen(m, false); btn.focus(); }
     else if (e.key === 'Tab') menuOpen(m, false);
   });
-  new MutationObserver(() => menuRender(m)).observe(sel, { childList: true }); // the filter lists are rebuilt when the data or filters change
+  new MutationObserver(() => { const sig = [...sel.options].map((o) => o.value + '\u0001' + o.text).join('\u0002'); if (sig !== m.sig) { m.sig = sig; menuRender(m); } }).observe(sel, { childList: true }); // the filter lists are rebuilt when the data or filters change
   sel.addEventListener('change', () => menuRender(m));
   menuRender(m);
 }
@@ -704,7 +706,7 @@ function menuRender(m) {
     if (hot) head.style.color = 'var(--mt-acc)';
     const sub = document.createElement('div'); sub.className = 'mt-vsub'; sub.setAttribute('role', 'menu'); sub.append(...items); g.append(head, sub);
     g.addEventListener('mouseenter', () => { if (!HOVER.matches) return; // hover opens it through CSS: close any group a click or key left open
-      g.parentElement.querySelectorAll(':scope > .mt-vgrp.open').forEach((x) => { if (x !== g) menuGroup(x, false); }); head.setAttribute('aria-expanded', 'true'); });
+      g.parentElement.querySelectorAll(':scope > .mt-vgrp.open').forEach((x) => { if (x !== g) menuGroup(x, false); }); head.setAttribute('aria-expanded', 'true'); placeSub(g); });
     g.addEventListener('mouseleave', () => head.setAttribute('aria-expanded', String(g.classList.contains('open'))));
     return g; };
   if (!m.isV) { menuWidth(m, opts.map((o) => o.text)); pop.replaceChildren(...opts.map((o) => item(o.value, o.text))); btn.textContent = (opts.find((o) => o.value === cur) || opts[0] || { text: '' }).text; return; }
@@ -729,9 +731,12 @@ function menuOpen(m, open, focusFirst) {
   if (!open) m.pop.querySelectorAll('.mt-vgrp.open').forEach((g) => menuGroup(g, false));
   else if (focusFirst) { const c = m.pop.querySelector('button[aria-checked=true]'); if (c && c.closest('.mt-vsub')) menuGroup(c.closest('.mt-vgrp'), true); (c || m.pop.querySelector('button')).focus(); }
 }
+function placeSub(g) { // a flyout opens to the right; to the left when the window ends first; inside the menu when neither side has room
+  const s = g.lastElementChild; g.classList.remove('mt-flip', 'mt-in'); if (getComputedStyle(s).position !== 'absolute') return;
+  if (s.getBoundingClientRect().right > innerWidth - 8) { g.classList.add('mt-flip'); if (s.getBoundingClientRect().left < 8) { g.classList.remove('mt-flip'); g.classList.add('mt-in'); } } }
 function menuGroup(g, open) { open = open ?? !g.classList.contains('open');
   if (open) g.parentElement.querySelectorAll(':scope > .mt-vgrp.open').forEach((x) => { if (x !== g) menuGroup(x, false); });
-  g.classList.toggle('open', open); g.firstChild.setAttribute('aria-expanded', String(open)); }
+  g.classList.toggle('open', open); g.firstChild.setAttribute('aria-expanded', String(open)); if (open) placeSub(g); }
 const menusRender = () => MENUS.forEach(menuRender);
 document.querySelectorAll('#mt-page select.dash-select').forEach(menuFor);
 document.addEventListener('pointerdown', (e) => { for (const m of MENUS) if (!m.pop.hidden && !m.wrap.contains(e.target)) menuOpen(m, false); });
